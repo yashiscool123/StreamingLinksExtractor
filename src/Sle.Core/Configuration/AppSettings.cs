@@ -1,0 +1,64 @@
+using System.Text.Json;
+
+namespace Sle.Core.Configuration;
+
+public sealed class AppSettings
+{
+    /// <summary>Folder the user picked for CSV output.</summary>
+    public string? OutputFolder { get; set; }
+
+    public string? LastCsvPath { get; set; }
+
+    /// <summary>Windows: registry proxy values captured before SLE switched the system proxy on.</summary>
+    public string? PreviousProxyEnable { get; set; }
+
+    public string? PreviousProxyServer { get; set; }
+
+    public string? PreviousProxyOverride { get; set; }
+
+    /// <summary>
+    /// Write credential material (authorization headers, cookies, URL user info, credential query
+    /// parameters) into the credentials column. Off by default: captured CSVs can contain tokens.
+    /// </summary>
+    public bool CaptureCredentials { get; set; }
+}
+
+public sealed class SettingsStore
+{
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    private readonly string _path;
+
+    public SettingsStore(string path) => _path = path;
+
+    public static SettingsStore CreateDefault(string appDataDirectory) =>
+        new(Path.Combine(appDataDirectory, "sle.settings.json"));
+
+    public AppSettings Load()
+    {
+        try
+        {
+            if (!File.Exists(_path)) return new AppSettings();
+            var json = File.ReadAllText(_path);
+            return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        }
+        catch (Exception)
+        {
+            // A corrupt settings file must never prevent the app from opening.
+            return new AppSettings();
+        }
+    }
+
+    public void Save(AppSettings settings)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            File.WriteAllText(_path, JsonSerializer.Serialize(settings, Options));
+        }
+        catch (Exception)
+        {
+            // Persisting settings is best effort; capture keeps working without it.
+        }
+    }
+}

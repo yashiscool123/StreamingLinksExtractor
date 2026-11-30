@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="Sle.App.MainPage"
+             Title="Streaming Link Extractor"
+             BackgroundColor="#0B1F2A">
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Padding="24,20,24,16" RowSpacing="14">
+
+        <VerticalStackLayout Grid.Row="0" Spacing="4">
+            <Label Text="Streaming Link Extractor"
+                   FontSize="28"
+                   FontAttributes="Bold"
+                   TextColor="#E9F4F9" />
+            <Label x:Name="StatusLabel"
+                   Text="Stopped"
+                   FontSize="15"
+                   TextColor="#9CC2D4" />
+            <Label x:Name="FolderLabel"
+                   Text="Output folder: —"
+                   FontSize="13"
+                   TextColor="#7FA8BC" />
+            <HorizontalStackLayout Spacing="8" Margin="-6,4,0,0">
+                <CheckBox x:Name="CredentialsCheck"
+                          CheckedChanged="OnCredentialsChanged"
+                          Color="#1F7A4D" />
+                <Label Text="Capture credentials (authorization, cookies, URL tokens)"
+                       FontSize="13"
+                       TextColor="#9CC2D4"
+                       VerticalTextAlignment="Center" />
+            </HorizontalStackLayout>
+        </VerticalStackLayout>
+
+        <HorizontalStackLayout Grid.Row="1" Spacing="12">
+            <Button x:Name="ChooseFolderButton"
+                    Text="Choose folder"
+                    Clicked="OnChooseFolderClicked"
+                    BackgroundColor="#14384A"
+                    TextColor="#E9F4F9"
+                    FontSize="16"
+                    Padding="18,10"
+                    CornerRadius="8" />
+            <Button x:Name="StartButton"
+                    Text="Start"
+                    Clicked="OnStartClicked"
+                    BackgroundColor="#1F7A4D"
+                    TextColor="#FFFFFF"
+                    FontSize="16"
+                    Padding="24,10"
+                    CornerRadius="8" />
+            <Button x:Name="StopButton"
+                    Text="Stop"
+                    Clicked="OnStopClicked"
+                    IsEnabled="False"
+                    BackgroundColor="#8B2E2E"
+                    TextColor="#FFFFFF"
+                    FontSize="16"
+                    Padding="24,10"
+                    CornerRadius="8" />
+        </HorizontalStackLayout>
+
+        <Border Grid.Row="2"
+                Stroke="#1D4356"
+                StrokeThickness="1"
+                BackgroundColor="#08161D"
+                Padding="4">
+            <CollectionView x:Name="UrlList" SelectionMode="None">
+                <CollectionView.EmptyView>
+                    <Label Text="No URLs captured yet. Press Start, then open a streaming app."
+                           TextColor="#5F8395"
+                           FontSize="15"
+                           HorizontalTextAlignment="Center"
+                           VerticalTextAlignment="Center"
+                           Margin="20" />
+                </CollectionView.EmptyView>
+                <CollectionView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Padding="12,8" ColumnDefinitions="72,170,*" ColumnSpacing="10">
+                            <Label Grid.Column="0"
+                                   Text="{Binding LocalTime}"
+                                   TextColor="#5F8395"
+                                   FontSize="13" />
+                            <Label Grid.Column="1"
+                                   Text="{Binding Application}"
+                                   TextColor="#9CC2D4"
+                                   FontSize="13"
+                                   LineBreakMode="TailTruncation" />
+                            <Label Grid.Column="2"
+                                   Text="{Binding Url}"
+                                   TextColor="#E9F4F9"
+                                   FontSize="13"
+                                   LineBreakMode="MiddleTruncation" />
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </Border>
+
+        <Label Grid.Row="3"
+               x:Name="FooterLabel"
+               Text="0 URLs"
+               FontSize="13"
+               TextColor="#5F8395" />
+    </Grid>
+</ContentPage>

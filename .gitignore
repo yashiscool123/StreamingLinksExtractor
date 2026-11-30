@@ -1,0 +1,24 @@
+# Build output
+dist/
+bin/
+obj/
+*.log
+*.user
+*.suo
+.vs/
+*.apk
+*.aab
+*.binlog
+
+# IDE
+.idea/
+
+# Freebuff agent workspace metadata
+.freebuff/
+
+# Local capture output
+SLE_*.csv
+
+# OS
+Thumbs.db
+.DS_Store
