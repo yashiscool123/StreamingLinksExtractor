@@ -8,7 +8,7 @@ timestamped CSV in the folder you choose.
 Start  →  play something in another app  →  Stop
 ```
 
-Current release: **[v1.0.0](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.0)**
+Current release: **[v1.0.1](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.1)**
 · Planned work: [`ToDos.md`](ToDos.md)
 
 ## Install
@@ -16,17 +16,17 @@ Current release: **[v1.0.0](https://github.com/yashiscool123/StreamingLinksExtra
 Every release is universal — one Android APK for armv7/arm64/x64 and one Windows package for
 x64 + ARM64.
 
-**Android (phone or TV)** — sideload `SLE-1.0.0-android-universal.apk`:
+**Android (phone or TV)** — sideload `SLE-1.0.1-android-universal.apk`:
 
 ```bash
-adb install -r SLE-1.0.0-android-universal.apk
+adb install -r SLE-1.0.1-android-universal.apk
 ```
 
 Or copy the APK to the device and open it (allow "install unknown apps" for the file manager).
 Android 7.0 (API 24) or newer. The APK is currently signed with the Android debug key, so a future
 keystore-signed build needs an uninstall first.
 
-**Windows 10 1809 / 11** — unzip `SLE-1.0.0-windows-universal.zip` and run `Start SLE.cmd`. The
+**Windows 10 1809 / 11** — unzip `SLE-1.0.1-windows-universal.zip` and run `Start SLE.cmd`. The
 launcher picks the native ARM64 build when present and falls back to x64. Both builds are
 self-contained; no .NET or Windows App SDK install is required.
 
@@ -52,15 +52,16 @@ Files are named `SLE_yyyyMMdd_HHmmss.csv` (local start time) in the selected fol
 ```csv
 timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,user_agent,referer,accept,content_type,range,headers,credentials
 2026-11-30T10:15:02.114+05:30,Netflix,com.netflix.mediaclient,https://ipv4-c001.example.net/,ipv4-c001.example.net,https,GET,1,android-vpn,,,,,,,
-2026-11-30T10:15:04.512+05:30,VLC,org.videolan.vlc,http://cdn.example.org/hls/master.m3u8?token=abc&sig=9f2,cdn.example.org,http,GET,3,android-vpn,ExoPlayerLib/1.4.1,https://example.org/,*/*,,bytes=0-,Host: cdn.example.org | User-Agent: ExoPlayerLib/1.4.1 | Accept: */*,query token=abc | query sig=9f2
+2026-11-30T10:15:04.512+05:30,VLC,org.videolan.vlc,http://cdn.example.org/hls/master.m3u8?token=abc&sig=9f2,cdn.example.org,http,GET,1,android-vpn,ExoPlayerLib/1.4.1,https://example.org/,*/*,,bytes=0-,Host: cdn.example.org | User-Agent: ExoPlayerLib/1.4.1 | Accept: */*,query token=abc | query sig=9f2
 ```
 
 - The first nine columns (`timestamp_utc` … `engine`) are the original contract and never move.
   Request-detail columns are appended to the right.
 - Rows are written as they arrive, so a task that is killed still leaves a usable file.
-- Identical `(application, URL)` pairs are merged: the first sighting writes the row and every
-  repeat bumps `hits` in place. A segment requested 200 times produces one row with `hits=200`,
-  not 200 rows. The in-memory list and the CSV use the same rule on both platforms.
+- **Every captured request gets its own row.** The CSV is not deduplicated: a segment requested 200
+  times produces 200 rows, each with its own timestamp and its own request headers. The in-memory
+  list in the app still collapses repeats per `(application, URL)` and counts them, and the `hits`
+  column stays where it always was (a row written by the CSV writer carries `1`).
 - Credentials are only written when **Capture credentials** is on (default off, persisted in
   `sle.settings.json`). With it off, sensitive header values are masked as `<redacted>` and the
   `credentials` column stays empty.
@@ -116,7 +117,7 @@ build-tools/platforms, and **JDK 21** (`Directory.Build.props` points at
 
 ```bash
 # universal release: one APK with every supported ABI + one Windows package for x64 and ARM64
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.0.0 -VersionCode 1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.0.1 -VersionCode 2
 
 # day-to-day builds
 dotnet build src/Sle.App/Sle.App.csproj -f net11.0-android

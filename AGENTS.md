@@ -51,8 +51,10 @@ One repo, one solution, one UI — two native capture engines:
   written as `<redacted>` unless the user enabled **Capture credentials** (default off, persisted in
   `sle.settings.json`), which also fills `credentials` with authorization, cookie, URL user info and
   credential-named query parameters.
-- Rows are deduplicated per (application, URL); repeats bump `hits`. A stream that requests the same
-  segment 200 times must not produce 200 rows.
+- The CSV writer does **not** deduplicate: every captured request is appended as its own row, so a
+  stream that requests the same segment 200 times writes 200 rows, each with its own timestamp and
+  headers. The in-memory list (`CaptureStore`) still collapses repeats per (application, URL) and
+  counts them; the `hits` column stays in place and a row written by the CSV writer carries `1`.
 
 ## 3. Platform Truths (verified; do not re-litigate)
 
@@ -128,7 +130,7 @@ src/Sle.Core/
   Inspectors/CredentialDetails.cs sensitive header/query detection, credentials column content
   Inspectors/RequestDetails.cs   header -> record column mapping (user agent, referer, credentials)
   Storage/CsvLogWriter.cs        SLE_*.csv creation, escaping, flush-per-row, fixed header;
-                                per-(app, URL) dedupe that bumps the hits cell in place
+                                one row per captured request (no dedupe)
   Storage/CaptureStore.cs        process-wide dedupe list + Recorded/Cleared events
   Configuration/AppSettings.cs   persisted settings + previous Windows proxy values
 
@@ -186,7 +188,8 @@ A change counts as done when the affected check was actually run and its output 
 - Core check (no device needed): a throwaway console project in `%TEMP%` referencing `Sle.Core` and
   asserting: filename regex, CSV header, CSV quoting of commas/quotes, absolute-form and origin-form
   HTTP parsing, malformed input returning false instead of throwing, TLS ClientHello SNI, authority
-  splitting (`host:port`, default port, `[::1]:9000`), and store dedupe/hits.
+  splitting (`host:port`, default port, `[::1]:9000`), store dedupe/hits, and that two appends of the
+  same record leave two CSV rows.
 - Windows engine check: a throwaway harness in `%TEMP%` that compiles
   `WindowsProxyEngine.cs`/`TcpOwnerLookup.cs` with the registry calls stripped, starts the engine,
   points `HttpClientHandler.Proxy` at it and asserts the relayed body, the captured absolute URL

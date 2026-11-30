@@ -13,8 +13,8 @@
 
 		<ApplicationTitle>Streaming Link Extractor</ApplicationTitle>
 		<ApplicationId>com.sle.streaminglinks</ApplicationId>
-		<ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
-		<ApplicationVersion>1</ApplicationVersion>
+		<ApplicationDisplayVersion>1.0.1</ApplicationDisplayVersion>
+		<ApplicationVersion>2</ApplicationVersion>
 
 		<WindowsPackageType>None</WindowsPackageType>
 

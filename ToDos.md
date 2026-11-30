@@ -20,7 +20,7 @@ players that reuse connections — is forwarded but **not captured**.
   same way after body bytes.
 - Keep the `CONNECT` path unchanged (it is a byte tunnel by design).
 - Done when: one client socket issuing `GET /a.m3u8` then `GET /seg1.ts` produces two distinct rows,
-  and a repeated URL bumps `hits` instead of adding a row.
+  and a repeated URL produces a further row of its own (the CSV writer does not dedupe).
 
 ### 2. Windows: recover a stale proxy after an abnormal exit
 If SLE is killed while capturing, `ProxyEnable`/`ProxyServer` stay pointed at a dead port until the
@@ -42,11 +42,11 @@ networks part of the traffic leaves unobserved while the UI implies full capture
   warning — never silently nothing.
 
 ### 4. Move the throwaway harnesses into a real test project
-The core and CSV-dedupe checks live in `%TEMP%` and are deleted after each run; nothing guards the
-parser, redaction or dedupe between sessions.
+The core checks live in `%TEMP%` and are deleted after each run; nothing guards the parser,
+redaction or CSV path between sessions.
 
 - Add `tests/Sle.Core.Tests` (xUnit) covering URL building, header parsing/redaction, credential
-  extraction, CSV header/quoting, dedupe and the digit-growth rewrite, store/CSV hit parity.
+  extraction, CSV header/quoting, one row per appended record, store hit counting.
 - Add a Windows-only proxy test that points `HttpClientHandler.Proxy` at the engine and asserts the
   relayed URL, headers and attribution, with the registry switch excluded.
 - Done when: `dotnet test` runs both on a clean machine.
@@ -155,9 +155,11 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] v1.0.1 — one CSV row per captured request (CSV dedupe removed), new app icon and splash mark
+      (link-and-play glyph on a teal/navy tile), `versionCode` 2.
 - [x] v1.0.0 — universal Android APK (`armeabi-v7a`, `arm64-v8a`, `x86_64`) and one Windows package
       (`win-x64` + `win-arm64`), captured full plain-HTTP URLs with headers/user agents, opt-in
-      credential column, per-(application, URL) dedupe shared by the store and the CSV writer.
+      credential column, one CSV row per captured request.
 
 ## Working agreement
 

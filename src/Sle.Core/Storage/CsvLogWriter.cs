@@ -7,9 +7,9 @@ namespace Sle.Core.Storage;
 /// <summary>
 /// Appends captured URLs to <c>SLE_yyyyMMdd_HHmmss.csv</c> in the chosen folder.
 ///
-/// Rows are deduplicated per (application, URL) exactly like <see cref="CaptureStore"/>: the first
-/// sighting writes the row, and every repeat bumps that row's <c>hits</c> cell instead of appending
-/// a duplicate line. Rows are flushed as they arrive, so a killed task still leaves a usable file.
+/// Every captured request is written as its own row. There is no (application, URL) dedupe here, so a
+/// segment requested 200 times produces 200 rows, each with its own timestamp and its own request
+/// headers. Rows are flushed as they arrive, so a killed task still leaves a usable file.
 /// </summary>
 public sealed class CsvLogWriter : IDisposable
 {
@@ -23,14 +23,11 @@ public sealed class CsvLogWriter : IDisposable
         "timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine," +
         "user_agent,referer,accept,content_type,range,headers,credentials";
 
-    private const char KeySeparator = '\u001f';
-
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly object _gate = new();
-    private readonly Dictionary<string, Row> _index = new(StringComparer.Ordinal);
-    private readonly List<Row> _rows = new();
     private FileStream _stream;
+    private int _rows;
     private bool _disposed;
 
     public CsvLogWriter(string directory, DateTimeOffset startedAt)
@@ -52,8 +49,11 @@ public sealed class CsvLogWriter : IDisposable
 
     public string FilePath { get; }
 
-    /// <summary>Unique rows written so far; repeats update an existing row.</summary>
-    public int Rows => _rows.Count;
+    /// <summary>Rows appended so far; one row per captured request.</summary>
+    public int Rows
+    {
+        get { lock (_gate) return _rows; }
+    }
 
     public static string BuildFileName(DateTimeOffset startedAt) =>
         $"{FilePrefix}{startedAt.ToLocalTime().ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture)}.csv";
@@ -64,28 +64,8 @@ public sealed class CsvLogWriter : IDisposable
         {
             if (_disposed) return;
 
-            var key = record.Application + KeySeparator + record.Url;
-            if (_index.TryGetValue(key, out var existing))
-            {
-                existing.Record.Hits++;
-                var hits = existing.Record.Hits.ToString(CultureInfo.InvariantCulture);
-
-                // Only the hit counter changes, so a same-width count can be rewritten in place.
-                if (hits.Length == existing.HitsLength)
-                    OverwriteRow(existing);
-                else
-                    RewriteFile();
-
-                return;
-            }
-
-            var copy = record.Clone();
-            copy.Hits = Math.Max(1, record.Hits);
-
-            var row = new Row(copy) { HitsLength = HitsDigits(copy) };
-            row.Offset = WriteLine(Format(copy));
-            _rows.Add(row);
-            _index[key] = row;
+            WriteLine(Format(record));
+            _rows++;
         }
     }
 
@@ -98,7 +78,7 @@ public sealed class CsvLogWriter : IDisposable
             Csv(record.Host),
             Csv(record.Scheme),
             Csv(record.Method),
-            record.Hits.ToString(CultureInfo.InvariantCulture),
+            Math.Max(1, record.Hits).ToString(CultureInfo.InvariantCulture),
             Csv(record.Engine),
             Csv(record.UserAgent),
             Csv(record.Referer),
@@ -107,9 +87,6 @@ public sealed class CsvLogWriter : IDisposable
             Csv(record.Range),
             Csv(record.Headers),
             Csv(record.Credentials));
-
-    private static int HitsDigits(CaptureRecord record) =>
-        record.Hits.ToString(CultureInfo.InvariantCulture).Length;
 
     private static string Csv(string value)
     {
@@ -127,79 +104,11 @@ public sealed class CsvLogWriter : IDisposable
         return stream;
     }
 
-    private long WriteLine(string line) => WriteLineTo(_stream, line);
-
-    private static long WriteLineTo(FileStream stream, string line)
+    private void WriteLine(string line)
     {
-        var offset = stream.Position;
         var bytes = Utf8.GetBytes(line + Environment.NewLine);
-        stream.Write(bytes, 0, bytes.Length);
-        stream.Flush();
-        return offset;
-    }
-
-    /// <summary>Rewrites one row in place; the line length is unchanged because only hits changed.</summary>
-    private void OverwriteRow(Row row)
-    {
-        var bytes = Utf8.GetBytes(Format(row.Record) + Environment.NewLine);
-        _stream.Position = row.Offset;
         _stream.Write(bytes, 0, bytes.Length);
-        _stream.Position = _stream.Length;
         _stream.Flush();
-    }
-
-    /// <summary>
-    /// Rebuilds the file when the hit counter gained a digit (9 -> 10, 99 -> 100, ...), which is the
-    /// only thing that changes a row's length. The new file is written beside the old one and moved
-    /// into place, so a failure leaves the existing CSV untouched.
-    /// </summary>
-    private void RewriteFile()
-    {
-        var temp = FilePath + ".rewrite";
-        var offsets = new List<long>(_rows.Count);
-
-        _stream.Dispose();
-        try
-        {
-            using (var fresh = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
-            {
-                var preamble = Encoding.UTF8.GetPreamble();
-                fresh.Write(preamble, 0, preamble.Length);
-                WriteLineTo(fresh, Header);
-
-                foreach (var row in _rows) offsets.Add(WriteLineTo(fresh, Format(row.Record)));
-                fresh.Flush();
-            }
-
-            File.Move(temp, FilePath, overwrite: true);
-
-            for (var i = 0; i < _rows.Count; i++)
-            {
-                _rows[i].Offset = offsets[i];
-                _rows[i].HitsLength = HitsDigits(_rows[i].Record);
-            }
-        }
-        finally
-        {
-            _stream = OpenStream();
-            TryDelete(temp);
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // A leftover temp file is harmless; the next rewrite overwrites it.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Same: never let cleanup break capture.
-        }
     }
 
     public void Dispose()
@@ -219,18 +128,5 @@ public sealed class CsvLogWriter : IDisposable
                 // Closing a file that the OS already released must not throw.
             }
         }
-    }
-
-    private sealed class Row
-    {
-        public Row(CaptureRecord record) => Record = record;
-
-        public CaptureRecord Record { get; }
-
-        /// <summary>Byte position of the row's first character in the file.</summary>
-        public long Offset { get; set; }
-
-        /// <summary>Digit count currently written in the hits cell.</summary>
-        public int HitsLength { get; set; }
     }
 }
