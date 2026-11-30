@@ -333,3 +333,92 @@ unzip -l dist/SLE-<v>-windows-universal.zip | grep -E "windows-(x64|arm64)/Sle.A
 - Root-only packet capture, or bundling tcpdump/libpcap.
 - Cloud upload, accounts, sync, or any server component.
 - iOS, macOS or Linux targets (the capture engines do not exist there in this design).
+
+## 16. Versioning Rules
+- Routine Updates / Features / Bug Fixes:
+     Increment patch version: 0.0.1
+     Example: 6.1.1 → 6.1.2 → 6.1.3
+  Major Version Updates:
+     Increment minor version: 0.x.0
+     Example: 6.1.0 → 6.2.0
+  Super Major Version Updates:
+     Increment major version: x.0.0
+     Example: 6.0.0 → 7.0.0
+- Always increment versionCode by +1 at every release check‑in.
+
+## 17 Release Management
+- Create Release Notes upon every code / app release in GitHub repositories.
+
+## 18 Hallucination Control
+   Grounding & Verification
+      Require syntax validation before presenting code.
+      Run generated code in sandbox to catch runtime errors.
+      Enforce static analysis tools (Detekt, Lint, SonarQube).
+      Never suggest code without verifying it compiles.
+
+   Transparency
+      Explicitly state uncertainty when URL / metadata cannot be verified.
+
+   Boundaries
+      Never fabricate any data.
+      Never invent citations or references.
+      Never assume user intent — clarify ambiguous queries before answering.
+
+   Response Discipline
+      Stick to user and application query scope.
+      Avoid speculative predictions unless explicitly requested.
+
+   Error Handling
+      Continuous Monitoring
+      Log errors in KnownIssues.md.
+      Add corrective measures to ToDos.md.
+      Update ReadMe.md with anti‑hallucination strategies.
+
+   Failure Recovery
+      Add forced stop and start of the service / daemon if required.
+      Ensure resumed tasks are idempotent.
+
+   Testing & Validation
+      Require unit tests and integration tests before merging.
+      Minimum unit test coverage: 80% across application modules.
+      Integration test coverage: 70% minimum.
+      Tests must run in CI/CD pipelines before merging.
+      Automatically add static analysis and vulnerability scans.
+      
+## 19 Build Automation
+   Every commit triggers a CI pipeline:
+      Run unit tests (≥80% coverage).
+      Run integration tests (≥70% coverage).
+      Run static analysis (Detekt, Lint, SonarQube).
+      Build application.
+      Artifacts are stored in GitHub Actions or your CI/CD artifact repository.
+   Always create a Universal Release build with Minimum Target API level 22 .
+
+## 20 Release Automation
+   After successful build:
+      Auto‑increment versionCode and semantic version (x.y.z).
+      Generate Release Notes from commit messages.
+   Push a GitHub Release with:
+      Updated ReadMe.md, ToDos.md, KnownIssues.md
+      Release Notes (features, fixes, IPTV engine improvements)
+      Do not upload binaries unless specified by the application author.
+
+## 21 Engineering Guidelines
+   System Architecture: Scalable.
+   File Structure: Clean separation of modules.
+   Database Schema: Normalize tables, index for fast queries.
+   API Endpoints: Secure with authentication.
+   UI Architecture: Minimal, Highly Responsive, Memory Optimized, Assessibility Compatibility, All tasks will have progress bars, Strictly follow UI / UX Design Principals.
+   Production Code: No dummy streams; all features & functionalities must work.
+   Bad Decisions to Avoid:
+      Duplicate logic
+      Tight coupling between front end, logic and backend
+      Ignoring scalability risks
+      Poor maintainability
+
+## 22 License
+   The project is released under the MIT License (`LICENSE` at the repository root,
+   `Copyright (c) 2026 yashiscool123`). `README.md` carries the matching short License section.
+   Keep all three in agreement: a change of terms means editing `LICENSE` and the README section in
+   the same commit. Third-party code or assets must not be added under terms that conflict with MIT,
+   and every release artifact (APK, Windows zip, release notes) ships under the same licence.
