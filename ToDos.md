@@ -11,17 +11,6 @@ diagnostics. Shipped work moves to the bottom of this file.
 
 ## v1.1 — Trustworthy capture (P0)
 
-### 1. Windows: parse every request on a keep-alive proxy connection
-`WindowsProxyEngine.HandleClientAsync` reads one request head, rewrites it and then relays the
-socket blindly. A second plain-HTTP request on the same client connection — the normal case for
-players that reuse connections — is forwarded but **not captured**.
-
-- Parse and rewrite each subsequent request head in the client→server relay loop, resuming in the
-  same way after body bytes.
-- Keep the `CONNECT` path unchanged (it is a byte tunnel by design).
-- Done when: one client socket issuing `GET /a.m3u8` then `GET /seg1.ts` produces two distinct rows,
-  and a repeated URL produces a further row of its own (the CSV writer does not dedupe).
-
 ### 2. Windows: recover a stale proxy after an abnormal exit
 If SLE is killed while capturing, `ProxyEnable`/`ProxyServer` stay pointed at a dead port until the
 next Stop. `AppSettings.PreviousProxy*` already persists enough to fix this.
@@ -116,8 +105,9 @@ recording for a minute".
 
 ### 15. Parser and flow-table hardening
 - Trailing-window SNI reassembly for ClientHellos split across segments.
-- Chunked request-body skipping (currently only `Content-Length`), so a chunked upload does not
-  desynchronise the scanner.
+- Chunked request-body skipping in `HttpRequestScanner` (currently only `Content-Length`), so a
+  chunked upload does not desynchronise the Android scanner. The Windows proxy engine already
+  frames both.
 - Bounded, time-based eviction for flows that never send FIN/RST.
 
 ### 16. Capture schema versioning
@@ -155,6 +145,12 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] Windows keep-alive capture (former roadmap item 1, unreleased) — `WindowsProxyEngine` parses and
+      records every request head on a client connection, forwards each request body (`Content-Length`
+      or chunked) so the next head starts at the right byte, and reopens the upstream connection when
+      a request targets another origin. The `CONNECT` tunnel is unchanged. Proven with the `%TEMP%`
+      harness from `AGENTS.md` §7: seven requests on one client socket produced seven rows, including
+      a repeated URL and a switch to a second origin.
 - [x] v1.0.1 — one CSV row per captured request (CSV dedupe removed), new app icon and splash mark
       (link-and-play glyph on a teal/navy tile), `versionCode` 2.
 - [x] v1.0.0 — universal Android APK (`armeabi-v7a`, `arm64-v8a`, `x86_64`) and one Windows package

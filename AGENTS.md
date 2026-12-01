@@ -150,7 +150,8 @@ src/Sle.App/
     Capture/AndroidFolderPicker.cs all-files access check, tree URI -> path
     Capture/JavaStreams.cs       Java IO stream -> System.IO.Stream adapters
   Platforms/Windows/
-    Capture/WindowsProxyEngine.cs  proxy accept loop, CONNECT tunnel, plain HTTP rewrite, relay
+    Capture/WindowsProxyEngine.cs  proxy accept loop, CONNECT tunnel, every plain-HTTP request head on
+                                  a keep-alive connection, request-body framing, upstream relay
     Capture/TcpOwnerLookup.cs      loopback port -> PID -> process name
     Capture/SystemProxyConfig.cs   registry switch + InternetSetOption refresh + restore
 ```
@@ -192,9 +193,13 @@ A change counts as done when the affected check was actually run and its output 
   same record leave two CSV rows.
 - Windows engine check: a throwaway harness in `%TEMP%` that compiles
   `WindowsProxyEngine.cs`/`TcpOwnerLookup.cs` with the registry calls stripped, starts the engine,
-  points `HttpClientHandler.Proxy` at it and asserts the relayed body, the captured absolute URL
-  with query, the host column and a non-`Unknown app` attribution. The registry switch is excluded
-  from the harness on purpose: a test must not leave the machine's proxy pointed at a dead port.
+  and drives it over one raw client socket against two local keep-alive origins. It asserts that
+  every request head on that socket becomes its own row (a repeated URL included, since the writer
+  does not dedupe), that a request for a second origin is captured and reaches that origin, that a
+  `Content-Length` body and a chunked body arrive intact with the stream still in sync afterwards,
+  plus the captured absolute URL with query, the host column and a non-`Unknown app` attribution.
+  The registry switch is excluded from the harness on purpose: a test must not leave the machine's
+  proxy pointed at a dead port.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup

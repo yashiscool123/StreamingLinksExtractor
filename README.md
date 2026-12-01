@@ -91,8 +91,9 @@ identify the URL. Every request head in a keep-alive stream is reported. Flow ow
 `ConnectivityManager.getConnectionOwnerUid` on API 29+.
 
 **Windows** — an HTTP/HTTPS proxy bound to `127.0.0.1`. It handles `CONNECT` tunnels and plain
-requests, peeks at the TLS ClientHello for SNI, and maps each accepted connection's local port to a
-PID with `GetExtendedTcpTable`.
+requests, reads every request head on a reused connection (forwarding each request body so the next
+head starts at the right byte), peeks at the TLS ClientHello for SNI, and maps each accepted
+connection's local port to a PID with `GetExtendedTcpTable`.
 
 Neither engine decrypts TLS, installs a certificate, or requires root/administrator.
 

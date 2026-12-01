@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -11,12 +12,19 @@ namespace Sle.App.Capture;
 /// Windows capture engine: a loopback HTTP/HTTPS proxy that SLE registers as the per-user system
 /// proxy. Every request is attributed to its source process through the TCP owner table.
 ///
+/// Plain HTTP is read head by head: a client that reuses one proxy connection for a manifest and
+/// then its segments yields one row per request. CONNECT stays a byte tunnel by design.
+///
 /// Limit inherent to the approach: applications that ignore the WinINET proxy (some games and
 /// Electron shells with their own network stack) are not captured.
 /// </summary>
 public sealed class WindowsProxyEngine : ICaptureEngine
 {
     private const int MaxHeaderBytes = 32 * 1024;
+    private const int MaxChunkLineBytes = 1024;
+    private const int BufferSize = 16_384;
+
+    private static readonly TimeSpan FirstHeadTimeout = TimeSpan.FromSeconds(20);
 
     private TcpListener? _listener;
     private CancellationTokenSource _cts = new();
@@ -104,7 +112,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
     private async Task HandleClientAsync(TcpClient client, CancellationToken token)
     {
         using var _ = client;
-        TcpClient? upstream = null;
+        UpstreamLink? link = null;
         try
         {
             client.NoDelay = true;
@@ -112,87 +120,50 @@ public sealed class WindowsProxyEngine : ICaptureEngine
             var owner = TcpOwnerLookup.Resolve(clientPort);
 
             var stream = client.GetStream();
-            var head = await ReadHeaderAsync(stream, token);
+            var head = await ReadHeaderAsync(stream, token, FirstHeadTimeout);
             if (head is null) return;
 
             var text = Encoding.Latin1.GetString(head);
-            var firstLine = text.Split("\r\n")[0];
-            var parts = firstLine.Split(' ');
+            var parts = text.Split("\r\n")[0].Split(' ');
             if (parts.Length < 3) return;
 
             var method = parts[0].ToUpperInvariant();
-            var target = parts[1];
 
             if (method == "CONNECT")
             {
-                if (!PayloadInspector.TrySplitAuthority(target, 443, out var connectHost, out var connectPort))
-                    return;
-
-                upstream = new TcpClient();
-                await upstream.ConnectAsync(connectHost, connectPort, token);
-                upstream.NoDelay = true;
-
-                var upstreamStream = upstream.GetStream();
-                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection established\r\n\r\n"), token);
-
-                var connectAuthority = connectPort == 443 ? connectHost : $"{connectHost}:{connectPort}";
-                Emit("https", connectHost, "CONNECT",
-                    PayloadInspector.BuildUrl("https", connectAuthority, "/"), owner);
-
-                await Task.WhenAll(
-                    RelayAsync(stream, upstreamStream, token, sniffSni: true, connectHost, owner),
-                    RelayAsync(upstreamStream, stream, token, sniffSni: false, connectHost, owner));
-
+                await HandleConnectAsync(stream, parts[1], owner, token);
                 return;
             }
 
-            var headers = PayloadInspector.ParseHeaders(text);
-
-            string scheme = "http", host, path;
-            if (PayloadInspector.TrySplitAbsoluteTarget(target, out var absoluteScheme, out var absoluteAuthority,
-                    out var absolutePath))
+            // One client connection can carry many requests: parse each head, forward it with the
+            // body that belongs to it, then wait for the next one.
+            while (head is not null)
             {
-                // Raw target, not Uri: the query string keeps its exact bytes and ordering.
-                scheme = absoluteScheme;
-                host = absoluteAuthority;
-                path = absolutePath;
+                if (!TryBuildPlainRequest(head, out var request)) return;
+
+                if (link is null || !link.IsAlive || !link.Matches(request.HostName, request.Port))
+                {
+                    if (link is not null) await link.DisposeAsync();
+
+                    var connection = new TcpClient();
+                    await connection.ConnectAsync(request.HostName, request.Port, token);
+                    connection.NoDelay = true;
+
+                    var relayToken = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var downstream = RelayAsync(connection.GetStream(), stream, relayToken.Token,
+                        sniffSni: false, request.HostName, owner);
+                    link = new UpstreamLink(connection, relayToken, downstream, request.HostName, request.Port);
+                }
+
+                var upstreamStream = link.Stream;
+                await upstreamStream.WriteAsync(Encoding.Latin1.GetBytes(request.Head), token);
+                Emit(request.Scheme, request.HostName, request.Method, request.Url, owner, request.Headers);
+                await ForwardBodyAsync(stream, upstreamStream, request, token);
+
+                // No idle timeout here: a kept-alive connection may legitimately wait for its next
+                // request, and Stop cancels the read.
+                head = await ReadHeaderAsync(stream, token, timeout: null);
             }
-            else
-            {
-                // An unsupported absolute scheme cannot be rebuilt into a correct link: drop it
-                // rather than record a mangled URL.
-                if (target.Contains("://", StringComparison.Ordinal)) return;
-
-                host = headers.Get("Host");
-                path = target;
-            }
-
-            if (host.Length == 0) return;
-            if (!PayloadInspector.TrySplitAuthority(host, scheme == "https" ? 443 : 80, out var hostName, out var port))
-                return;
-
-            upstream = new TcpClient();
-            await upstream.ConnectAsync(hostName, port, token);
-            upstream.NoDelay = true;
-
-            var rewritten = new StringBuilder();
-            rewritten.Append(method).Append(' ').Append(path).Append(" HTTP/1.1\r\n");
-            foreach (var line in text.Split("\r\n").Skip(1))
-            {
-                if (line.Length == 0) break;
-                if (line.StartsWith("Proxy-Connection:", StringComparison.OrdinalIgnoreCase)) continue;
-                rewritten.Append(line).Append("\r\n");
-            }
-            rewritten.Append("\r\n");
-
-            var upstreamStream2 = upstream.GetStream();
-            await upstreamStream2.WriteAsync(Encoding.Latin1.GetBytes(rewritten.ToString()), token);
-
-            Emit(scheme, hostName, method, PayloadInspector.BuildUrl(scheme, host, path), owner, headers);
-
-            await Task.WhenAll(
-                RelayAsync(stream, upstreamStream2, token, false, hostName, owner),
-                RelayAsync(upstreamStream2, stream, token, false, hostName, owner));
         }
         catch (Exception)
         {
@@ -200,14 +171,232 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         }
         finally
         {
-            upstream?.Dispose();
+            if (link is not null) await link.DisposeAsync();
+        }
+    }
+
+    private async Task HandleConnectAsync(NetworkStream stream, string target,
+        (string App, string ProcessName) owner, CancellationToken token)
+    {
+        if (!PayloadInspector.TrySplitAuthority(target, 443, out var connectHost, out var connectPort))
+            return;
+
+        using var upstream = new TcpClient();
+        await upstream.ConnectAsync(connectHost, connectPort, token);
+        upstream.NoDelay = true;
+
+        var upstreamStream = upstream.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection established\r\n\r\n"), token);
+
+        var connectAuthority = connectPort == 443 ? connectHost : $"{connectHost}:{connectPort}";
+        Emit("https", connectHost, "CONNECT", PayloadInspector.BuildUrl("https", connectAuthority, "/"), owner);
+
+        await Task.WhenAll(
+            RelayAsync(stream, upstreamStream, token, sniffSni: true, connectHost, owner),
+            RelayAsync(upstreamStream, stream, token, sniffSni: false, connectHost, owner));
+    }
+
+    /// <summary>
+    /// One upstream connection shared by the requests of one client connection. Keep-alive is
+    /// preserved while the client keeps asking the same authority; a request for another authority
+    /// retires it and opens a new one.
+    /// </summary>
+    private sealed class UpstreamLink : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _relayToken;
+        private readonly Task _downstream;
+
+        public UpstreamLink(TcpClient client, CancellationTokenSource relayToken, Task downstream,
+            string host, int port)
+        {
+            Client = client;
+            _relayToken = relayToken;
+            _downstream = downstream;
+            Host = host;
+            Port = port;
+        }
+
+        public TcpClient Client { get; }
+
+        public NetworkStream Stream => Client.GetStream();
+
+        public string Host { get; }
+
+        public int Port { get; }
+
+        /// <summary>False once the server closed the connection, so it cannot serve another request.</summary>
+        public bool IsAlive => !_downstream.IsCompleted;
+
+        public bool Matches(string host, int port) =>
+            port == Port && string.Equals(host, Host, StringComparison.OrdinalIgnoreCase);
+
+        public async ValueTask DisposeAsync()
+        {
+            _relayToken.Cancel();
+
+            // Bounded: retiring a connection must never stall the client loop.
+            await Task.WhenAny(_downstream, Task.Delay(TimeSpan.FromSeconds(1)));
+            _relayToken.Dispose();
+            Client.Dispose();
+        }
+    }
+
+    private readonly record struct PlainRequest(string Scheme, string HostName, int Port, string Method,
+        string Url, string Head, long BodyLength, bool Chunked, RequestHeaders Headers);
+
+    /// <summary>
+    /// Reads one request head into the absolute URL, the origin to connect to and the head bytes
+    /// to forward, with the framing of the body that follows it. Malformed input returns false.
+    /// </summary>
+    private static bool TryBuildPlainRequest(byte[] head, out PlainRequest request)
+    {
+        request = default;
+
+        var text = Encoding.Latin1.GetString(head);
+        var lines = text.Split("\r\n");
+        var parts = lines[0].Split(' ');
+        if (parts.Length < 3) return false;
+
+        var method = parts[0].ToUpperInvariant();
+        var target = parts[1];
+
+        var headers = PayloadInspector.ParseHeaders(text);
+
+        string scheme = "http", host, path;
+        if (PayloadInspector.TrySplitAbsoluteTarget(target, out var absoluteScheme, out var absoluteAuthority,
+                out var absolutePath))
+        {
+            // Raw target, not Uri: the query string keeps its exact bytes and ordering.
+            scheme = absoluteScheme;
+            host = absoluteAuthority;
+            path = absolutePath;
+        }
+        else
+        {
+            // An unsupported absolute scheme cannot be rebuilt into a correct link: drop it
+            // rather than record a mangled URL.
+            if (target.Contains("://", StringComparison.Ordinal)) return false;
+
+            host = headers.Get("Host");
+            path = target;
+        }
+
+        if (host.Length == 0) return false;
+        if (!PayloadInspector.TrySplitAuthority(host, scheme == "https" ? 443 : 80, out var hostName, out var port))
+            return false;
+
+        var rewritten = new StringBuilder();
+        rewritten.Append(method).Append(' ').Append(path).Append(" HTTP/1.1\r\n");
+        foreach (var line in lines.Skip(1))
+        {
+            if (line.Length == 0) break;
+            if (line.StartsWith("Proxy-Connection:", StringComparison.OrdinalIgnoreCase)) continue;
+            rewritten.Append(line).Append("\r\n");
+        }
+        rewritten.Append("\r\n");
+
+        var (bodyLength, chunked) = ReadBodyFraming(headers);
+
+        request = new PlainRequest(scheme, hostName, port, method,
+            PayloadInspector.BuildUrl(scheme, host, path), rewritten.ToString(), bodyLength, chunked, headers);
+        return true;
+    }
+
+    /// <summary>How many bytes of body follow this head, so the next head starts at the right byte.</summary>
+    private static (long Length, bool Chunked) ReadBodyFraming(RequestHeaders headers)
+    {
+        if (headers.Get("Transfer-Encoding").Contains("chunked", StringComparison.OrdinalIgnoreCase))
+            return (0, true);
+
+        return long.TryParse(headers.Get("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture,
+            out var length) && length > 0
+            ? (length, false)
+            : (0, false);
+    }
+
+    /// <summary>Forwards the request body verbatim, so the connection stays in sync for the next head.</summary>
+    private static async Task ForwardBodyAsync(NetworkStream from, NetworkStream to, PlainRequest request,
+        CancellationToken token)
+    {
+        if (request.Chunked)
+        {
+            await ForwardChunkedBodyAsync(from, to, token);
+            return;
+        }
+
+        if (request.BodyLength > 0) await CopyExactAsync(from, to, request.BodyLength, token);
+    }
+
+    private static async Task ForwardChunkedBodyAsync(NetworkStream from, NetworkStream to, CancellationToken token)
+    {
+        var line = new List<byte>(64);
+
+        while (true)
+        {
+            if (await ReadLineAsync(from, line, token) < 0) return;
+
+            var text = Encoding.Latin1.GetString(line.ToArray(), 0, line.Count - 2);
+            var semicolon = text.IndexOf(';');
+            if (semicolon >= 0) text = text[..semicolon];
+            if (!long.TryParse(text.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var size) ||
+                size < 0)
+                return;
+
+            await to.WriteAsync(line.ToArray(), token);
+
+            if (size == 0)
+            {
+                // Trailer section, forwarded verbatim until its blank line.
+                while (true)
+                {
+                    if (await ReadLineAsync(from, line, token) < 0) return;
+                    await to.WriteAsync(line.ToArray(), token);
+                    if (line.Count == 2) return;
+                }
+            }
+
+            await CopyExactAsync(from, to, size, token);
+            await CopyExactAsync(from, to, 2, token); // CRLF that closes the chunk
+        }
+    }
+
+    /// <summary>Reads one CRLF-terminated line, returning its byte count or -1 on end of stream.</summary>
+    private static async Task<int> ReadLineAsync(NetworkStream stream, List<byte> line, CancellationToken token)
+    {
+        line.Clear();
+        var one = new byte[1];
+
+        while (line.Count <= MaxChunkLineBytes)
+        {
+            var read = await stream.ReadAsync(one, token);
+            if (read <= 0) return -1;
+
+            line.Add(one[0]);
+            if (line.Count >= 2 && line[^2] == (byte)'\r' && line[^1] == (byte)'\n') return line.Count;
+        }
+
+        return -1;
+    }
+
+    private static async Task CopyExactAsync(NetworkStream from, NetworkStream to, long count,
+        CancellationToken token)
+    {
+        var buffer = new byte[BufferSize];
+
+        while (count > 0)
+        {
+            var read = await from.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, count)), token);
+            if (read <= 0) throw new IOException("The client closed before the request body was complete.");
+
+            await to.WriteAsync(buffer.AsMemory(0, read), token);
+            count -= read;
         }
     }
 
     private async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationToken token,
         bool sniffSni, string connectHost, (string App, string ProcessName) owner)
     {
-        var buffer = new byte[16_384];
+        var buffer = new byte[BufferSize];
         var sniffed = false;
 
         try
@@ -258,31 +447,58 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         _sink?.Invoke(record);
     }
 
-    private static async Task<byte[]?> ReadHeaderAsync(NetworkStream stream, CancellationToken token)
+    /// <summary>
+    /// Reads one request head. The optional timeout only guards the first head, so a half-open
+    /// connection does not pin a task; later heads wait for the client indefinitely.
+    /// </summary>
+    private static async Task<byte[]?> ReadHeaderAsync(NetworkStream stream, CancellationToken token,
+        TimeSpan? timeout)
     {
         var buffer = new List<byte>(1024);
         var one = new byte[1];
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
 
-        while (buffer.Count < MaxHeaderBytes)
+        CancellationTokenSource? idle = null;
+        if (timeout is not null)
         {
-            var read = await stream.ReadAsync(one, timeout.Token);
-            if (read <= 0) return null;
-            buffer.Add(one[0]);
-
-            if (buffer.Count >= 4)
-            {
-                var n = buffer.Count;
-                if (buffer[n - 4] == (byte)'\r' && buffer[n - 3] == (byte)'\n' &&
-                    buffer[n - 2] == (byte)'\r' && buffer[n - 1] == (byte)'\n')
-                {
-                    return buffer.ToArray();
-                }
-            }
+            idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+            idle.CancelAfter(timeout.Value);
         }
 
-        return null;
-    }
+        var readToken = idle?.Token ?? token;
 
+        try
+        {
+            while (buffer.Count < MaxHeaderBytes)
+            {
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(one, readToken);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                if (read <= 0) return null;
+                buffer.Add(one[0]);
+
+                if (buffer.Count >= 4)
+                {
+                    var n = buffer.Count;
+                    if (buffer[n - 4] == (byte)'\r' && buffer[n - 3] == (byte)'\n' &&
+                        buffer[n - 2] == (byte)'\r' && buffer[n - 1] == (byte)'\n')
+                    {
+                        return buffer.ToArray();
+                    }
+                }
+            }
+
+            return null;
+        }
+        finally
+        {
+            idle?.Dispose();
+        }
+    }
 }
