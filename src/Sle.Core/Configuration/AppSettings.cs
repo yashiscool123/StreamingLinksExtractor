@@ -48,6 +48,13 @@ public sealed class AppSettings
     /// because the user asked for it.
     /// </summary>
     public bool DiagnosticLog { get; set; }
+
+    /// <summary>
+    /// Opt-in: drop UDP 443 for the applications selected for decryption, so their QUIC connections
+    /// fall back to TLS over TCP, where the path and query string can be read. Off by default and
+    /// only meaningful while decryption is armed for at least one application.
+    /// </summary>
+    public bool ForceTcpForQuic { get; set; }
 }
 
 public sealed class SettingsStore

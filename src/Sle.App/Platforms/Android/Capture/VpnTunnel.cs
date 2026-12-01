@@ -37,6 +37,12 @@ internal sealed class VpnTunnel
 
     private readonly ConcurrentDictionary<long, TcpFlow> _flows = new();
     private readonly ConcurrentDictionary<long, UdpFlow> _udpFlows = new();
+
+    /// <summary>Per-endpoint QUIC drop decisions, so one owner lookup covers a whole connection.</summary>
+    private readonly ConcurrentDictionary<long, bool> _quicDecisions = new();
+
+    /// <summary>Applications already reported in the status line, so the log is not flooded.</summary>
+    private readonly ConcurrentDictionary<string, byte> _quicLogged = new();
     private readonly object _writeGate = new();
 
     /// <summary>Upper bound on concurrent intercepted TCP flows (memory guard on low-RAM TV boxes).</summary>
@@ -45,7 +51,22 @@ internal sealed class VpnTunnel
     /// <summary>Upper bound on relayed UDP endpoints, and how long an idle one stays open.</summary>
     private const int MaxUdpFlows = 512;
 
+    /// <summary>Bound on cached QUIC decisions; past it the lookup runs per datagram.</summary>
+    private const int MaxQuicDecisions = 4096;
+
     private static readonly TimeSpan UdpIdleTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// ALPN offered to a destination, and the one used when the application cannot speak what the
+    /// destination chooses.
+    /// </summary>
+    private static readonly List<SslApplicationProtocol> H2ThenHttp11 = new()
+    {
+        SslApplicationProtocol.Http2, SslApplicationProtocol.Http11
+    };
+
+    private static readonly List<SslApplicationProtocol> Http11Only =
+        new() { SslApplicationProtocol.Http11 };
 
     private readonly List<IPAddress> _resolvers = new();
     private readonly byte[] _buffer = new byte[65_536];
@@ -218,6 +239,10 @@ internal sealed class VpnTunnel
             return;
         }
 
+        // QUIC would carry the URL past the interceptor unread. Dropping it for the applications the
+        // user chose to decrypt makes the client fall back to TLS over TCP, which it can read.
+        if (DropsQuic(srcIp, srcPort, dstIp, dstPort)) return;
+
         if (_udpFlows.Count >= MaxUdpFlows && !EvictIdleUdp()) return;
 
         UdpFlow flow;
@@ -238,6 +263,35 @@ internal sealed class VpnTunnel
         }
 
         flow.Send(payload);
+    }
+
+    /// <summary>
+    /// True when this datagram is QUIC belonging to an application selected for decryption and the
+    /// user asked for QUIC to be dropped. Decided once per endpoint and cached: a QUIC connection
+    /// sends many datagrams and the owner lookup is not free. The decision is never cached for an
+    /// application outside the selection, so ticking another app later does not need a restart of
+    /// its flow.
+    /// </summary>
+    private bool DropsQuic(uint srcIp, int srcPort, uint dstIp, int dstPort)
+    {
+        var options = _tlsOptions;
+        if (options is null || !options.ForceTcpForQuic || dstPort != 443) return false;
+
+        var key = FlowKey(srcIp, srcPort, dstIp, dstPort);
+        if (_quicDecisions.TryGetValue(key, out var cached)) return cached;
+
+        var app = AndroidAppResolver.Resolve(
+            new IPAddress(BitConverter.GetBytes(srcIp)), srcPort,
+            new IPAddress(BitConverter.GetBytes(dstIp)), dstPort, protocol: 17);
+
+        var drop = options.Packages.Contains(app.Package);
+
+        if (_quicDecisions.Count < MaxQuicDecisions) _quicDecisions[key] = drop;
+
+        if (drop && _quicLogged.TryAdd(app.Package, 0))
+            _log("quic dropped for " + app.Package + " -> TLS over TCP, so its URLs stay readable");
+
+        return drop;
     }
 
     /// <summary>Frees relays that have been idle past <see cref="UdpIdleTimeout"/>.</summary>
@@ -810,35 +864,52 @@ internal sealed class VpnTunnel
         }
 
         /// <summary>
+        /// Opens and authenticates one connection to the destination with exactly the protocols it is
+        /// allowed to agree to, or returns null when it could not be authenticated at all.
+        /// </summary>
+        private async Task<(TcpClient Socket, SslStream Tls)?> ConnectOriginAsync(VpnTlsOptions options,
+            string sni, List<SslApplicationProtocol> protocols)
+        {
+            var socket = new TcpClient();
+            SslStream? tls = null;
+
+            try
+            {
+                var address = new IPAddress(BitConverter.GetBytes(_serverIp));
+                await socket.ConnectAsync(address, _serverPort);
+                socket.NoDelay = true;
+
+                tls = new SslStream(socket.GetStream(), leaveInnerStreamOpen: false);
+                await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = sni,
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    ApplicationProtocols = protocols,
+                    RemoteCertificateValidationCallback = options.ValidateOrigin
+                }).WaitAsync(TimeSpan.FromSeconds(15));
+
+                return (socket, tls);
+            }
+            catch (Exception ex)
+            {
+                _owner._log("decrypt: destination handshake failed (" + ex.Message + ")");
+                tls?.Dispose();
+                socket.Dispose();
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Authenticates the destination first, then answers the application with a locally signed
         /// certificate. Any failure on the way in hands the flow back to the plain relay.
         /// </summary>
         private async Task RunInterceptionAsync(VpnTlsOptions options, string sni, byte[] hello)
         {
-            var origin = new TcpClient();
-            SslStream? originTls = null;
+            var upstream = await ConnectOriginAsync(options, sni, H2ThenHttp11);
 
-            try
+            if (upstream is null)
             {
-                var address = new IPAddress(BitConverter.GetBytes(_serverIp));
-                await origin.ConnectAsync(address, _serverPort);
-                origin.NoDelay = true;
-
-                originTls = new SslStream(origin.GetStream(), leaveInnerStreamOpen: false);
-                await originTls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-                {
-                    TargetHost = sni,
-                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                    RemoteCertificateValidationCallback = options.ValidateOrigin
-                }).WaitAsync(TimeSpan.FromSeconds(15));
-            }
-            catch (Exception ex)
-            {
-                _owner._log("decrypt: destination handshake failed (" + ex.Message + ")");
-                originTls?.Dispose();
-                origin.Dispose();
-
                 lock (_tlsGate)
                 {
                     _tlsActive = false;
@@ -847,6 +918,8 @@ internal sealed class VpnTunnel
 
                 return;
             }
+
+            var (origin, originTls) = upstream.Value;
 
             _tlsOrigin = origin;
             _originTls = originTls;
@@ -898,7 +971,12 @@ internal sealed class VpnTunnel
                     ServerCertificateSelectionCallback = (_, _) => options.Issuer.GetLeaf(sni),
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                     ClientCertificateRequired = false,
-                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    // Only what the destination agreed to: mixing h2 and HTTP/1.1 across the two legs
+                    // would relay bytes the far side cannot read.
+                    ApplicationProtocols = originTls.NegotiatedApplicationProtocol == SslApplicationProtocol.Http2
+                        ? H2ThenHttp11
+                        : Http11Only
                 }).WaitAsync(TimeSpan.FromSeconds(15));
             }
             catch (Exception)
@@ -914,12 +992,48 @@ internal sealed class VpnTunnel
 
             _clientTls = clientTls;
 
+            var clientIsHttp2 = clientTls.NegotiatedApplicationProtocol == SslApplicationProtocol.Http2;
+
+            // An application that only speaks HTTP/1.1 cannot be carried by the h2 session the
+            // destination opened. Nothing has been sent to that destination yet, so it is re-opened
+            // with HTTP/1.1 alone; relaying the mismatch would corrupt both sides instead.
+            if (originTls.NegotiatedApplicationProtocol == SslApplicationProtocol.Http2 && !clientIsHttp2)
+            {
+                var http11 = await ConnectOriginAsync(options, sni, Http11Only);
+
+                if (http11 is null ||
+                    http11.Value.Tls.NegotiatedApplicationProtocol != SslApplicationProtocol.Http11)
+                {
+                    // The destination insists on h2 and this application cannot speak it: record the
+                    // one fact that is still true and close, rather than pass unparsable bytes.
+                    if (http11 is not null)
+                    {
+                        http11.Value.Tls.Dispose();
+                        http11.Value.Socket.Dispose();
+                    }
+
+                    _owner._log("decrypt: " + Package + " cannot speak HTTP/2 and " + sni +
+                                " requires it");
+                    EmitTls(sni);
+                    clientTls.Dispose();
+                    Close();
+                    return;
+                }
+
+                originTls.Dispose();
+                origin.Dispose();
+                origin = http11.Value.Socket;
+                originTls = http11.Value.Tls;
+                _tlsOrigin = origin;
+                _originTls = originTls;
+            }
+
             // Both legs are up, so the plain socket this flow started with is dead weight now. Close
             // it before the destination can time it out on its own and take the decrypted stream
             // down with a forwarded FIN.
             ReleaseRawSocket();
 
-            await PumpDecryptedAsync(clientTls, originTls, sni);
+            await PumpDecryptedAsync(clientTls, originTls, sni, clientIsHttp2);
 
             try
             {
@@ -935,9 +1049,13 @@ internal sealed class VpnTunnel
         /// Carries plaintext between the application and the destination; either direction ending
         /// stops both, so a client that goes away does not leave a task parked on the destination.
         /// </summary>
-        private async Task PumpDecryptedAsync(SslStream clientTls, SslStream originTls, string sni)
+        private async Task PumpDecryptedAsync(SslStream clientTls, SslStream originTls, string sni,
+            bool http2)
         {
             var scanner = new HttpRequestScanner();
+
+            // h2 puts the URL in an HPACK header block; the request line never exists to read.
+            var h2 = http2 ? new Http2RequestScanner() : null;
             var requests = new List<HttpRequestInfo>();
             var reported = false;
             var originEnded = false;
@@ -990,7 +1108,8 @@ internal sealed class VpnTunnel
 
                     if (read <= 0) break;
 
-                    scanner.Feed(up.AsSpan(0, read), requests);
+                    if (h2 is not null) h2.Feed(up.AsSpan(0, read), requests);
+                    else scanner.Feed(up.AsSpan(0, read), requests);
 
                     foreach (var request in requests)
                     {
@@ -1299,4 +1418,4 @@ internal sealed class VpnTunnel
 
 /// <summary>Opt-in HTTPS decryption, limited to the applications the user selected.</summary>
 internal sealed record VpnTlsOptions(CertificateIssuer Issuer, HashSet<string> Packages,
-    RemoteCertificateValidationCallback? ValidateOrigin = null);
+    RemoteCertificateValidationCallback? ValidateOrigin = null, bool ForceTcpForQuic = false);

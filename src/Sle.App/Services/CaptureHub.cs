@@ -217,6 +217,20 @@ public static class CaptureHub
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// Opt-in: drop UDP 443 for the applications selected for decryption, so a browser's QUIC
+    /// connections fall back to TLS over TCP and their paths can be read. Applies the next time
+    /// capture starts, because the tunnel is armed with it.
+    /// </summary>
+    public static void SetForceTcpForQuic(bool enabled)
+    {
+        if (_settings.ForceTcpForQuic == enabled) return;
+
+        _settings.ForceTcpForQuic = enabled;
+        SaveSettings();
+        Changed?.Invoke();
+    }
+
     /// <summary>Opt-in capture of credentials; applies the next time capture starts.</summary>
     public static void SetCaptureCredentials(bool enabled)
     {

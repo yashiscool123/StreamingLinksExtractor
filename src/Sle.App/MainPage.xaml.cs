@@ -78,6 +78,8 @@ public partial class MainPage : ContentPage
         DecryptCheck.IsEnabled = !running;
         DiagnosticCheck.IsChecked = CaptureHub.Settings.DiagnosticLog;
         DiagnosticCheck.IsEnabled = !running;
+        QuicCheck.IsChecked = CaptureHub.Settings.ForceTcpForQuic;
+        QuicCheck.IsEnabled = !running;
 #if ANDROID
         // Android decrypts only for the apps the user picked, and only through a CA they installed.
         var chosen = CaptureHub.Settings.DecryptPackages.Count;
@@ -86,6 +88,10 @@ public partial class MainPage : ContentPage
             : $"Decrypt HTTPS for {chosen} selected app{(chosen == 1 ? string.Empty : "s")}";
         DecryptAppsRow.IsVisible = true;
         DecryptAppsButton.IsEnabled = !running;
+        // Dropping QUIC only means anything for an app whose HTTPS is being decrypted, and only the
+        // Android tunnel carries those datagrams.
+        QuicRow.IsVisible = true;
+        QuicCheck.IsEnabled = !running;
 #endif
         _syncingCredentials = false;
 
@@ -119,6 +125,12 @@ public partial class MainPage : ContentPage
     {
         if (_syncingCredentials) return;
         CaptureHub.SetDiagnosticLog(e.Value);
+    }
+
+    private void OnQuicChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        if (_syncingCredentials) return;
+        CaptureHub.SetForceTcpForQuic(e.Value);
     }
 
     private async void OnDecryptChanged(object? sender, CheckedChangedEventArgs e)

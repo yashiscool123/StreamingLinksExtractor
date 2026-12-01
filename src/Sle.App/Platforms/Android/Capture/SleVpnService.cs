@@ -176,7 +176,8 @@ public sealed class SleVpnService : global::Android.Net.VpnService
             }
 
             return new VpnTlsOptions(issuer,
-                new HashSet<string>(settings.DecryptPackages, StringComparer.Ordinal));
+                new HashSet<string>(settings.DecryptPackages, StringComparer.Ordinal), null,
+                settings.ForceTcpForQuic);
         }
         catch (Exception ex)
         {

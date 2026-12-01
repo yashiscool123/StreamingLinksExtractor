@@ -18,9 +18,9 @@ internal static class AndroidAppResolver
     private static readonly (string, string) Unknown = ("Unknown app", "uid:unknown");
 
     public static (string App, string Package) Resolve(IPAddress clientAddress, int clientPort,
-        IPAddress serverAddress, int serverPort)
+        IPAddress serverAddress, int serverPort, int protocol = 6)
     {
-        var uid = TryGetUid(clientAddress, clientPort, serverAddress, serverPort);
+        var uid = TryGetUid(clientAddress, clientPort, serverAddress, serverPort, protocol);
         if (uid < 0) return Unknown;
 
         lock (Gate)
@@ -33,7 +33,8 @@ internal static class AndroidAppResolver
         }
     }
 
-    private static int TryGetUid(IPAddress clientAddress, int clientPort, IPAddress serverAddress, int serverPort)
+    private static int TryGetUid(IPAddress clientAddress, int clientPort, IPAddress serverAddress,
+        int serverPort, int protocol)
     {
         try
         {
@@ -45,8 +46,8 @@ internal static class AndroidAppResolver
 
                 var local = new InetSocketAddress(clientAddress.ToString(), clientPort);
                 var remote = new InetSocketAddress(serverAddress.ToString(), serverPort);
-                // 6 == IPPROTO_TCP; the binding takes the raw protocol number on this platform level.
-                return manager.GetConnectionOwnerUid(6, local, remote);
+                // The binding takes the raw protocol number (6 = TCP, 17 = UDP) on this level.
+                return manager.GetConnectionOwnerUid(protocol, local, remote);
             }
         }
         catch (Exception)

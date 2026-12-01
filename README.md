@@ -80,6 +80,10 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
   "all files access"; the app explains that and links to the system screen.
 - **Capture credentials** is off by default and can only be changed while capture is stopped, so a
   run's privacy setting is never ambiguous.
+- **Force TCP for decrypted apps** (Android, off by default) drops QUIC (UDP 443) for the apps you
+  chose to decrypt, so their browsers fall back to TLS over TCP and their HTTPS path and query can be
+  recorded. Browsers otherwise send pages over QUIC, which the app cannot read. Some apps slow down
+  or stop working while this is on, so leave it off unless you need a browser's URLs.
 - **Diagnostic log** is off by default. When switched on, every request head the engine reads —
   including one the sniffer cannot parse — is written verbatim to
   `SLE_yyyyMMdd_HHmmss.requests.log` beside the CSV, which is the only way to see exactly what
@@ -160,9 +164,12 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
   the CA for your own account and removes that trust when you switch the option off. On Android it
   saves `SLE-ca.pem` to Download and opens the system screen that installs it, because Android 11+
   blocks an app from starting that install; only the apps you tick in **Choose apps** are decrypted,
-  since an app that rejects user-added certificates would otherwise lose its streams. Two things still
-  fail while it is on: applications that pin certificates, and servers that only speak HTTP/2 (SLE
-  offers HTTP/1.1).
+  since an app that rejects user-added certificates would otherwise lose its streams. Both HTTP/2 and
+  HTTP/1.1 are read: a browser that negotiates h2 still yields its full path, query and headers, and a
+  server without h2 leaves the connection on HTTP/1.1. A client that speaks only HTTP/1.1 is served by
+  re-opening the connection to that server as HTTP/1.1, and a server that insists on h2 closes the
+  connection after recording the server name, instead of being fed bytes neither side can read.
+  Applications that pin their certificates still fail while it is on.
 - **QUIC/HTTP3** (UDP 443) is not captured on either platform.
 - Windows apps that ignore the system proxy (some games, custom network stacks) are not captured.
 - Android versions below 10 (API 29) cannot attribute traffic to an app; rows say `Unknown app`.

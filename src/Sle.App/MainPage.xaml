@@ -52,6 +52,18 @@
                         Padding="12,6"
                         CornerRadius="6" />
             </HorizontalStackLayout>
+            <HorizontalStackLayout x:Name="QuicRow"
+                                   Spacing="8"
+                                   Margin="-6,0,0,0"
+                                   IsVisible="False">
+                <CheckBox x:Name="QuicCheck"
+                          CheckedChanged="OnQuicChanged"
+                          Color="#1F7A4D" />
+                <Label Text="Force TCP for those apps by dropping QUIC (UDP 443), so their HTTPS paths can be read. Some apps slow down or stop working while this is on."
+                       FontSize="13"
+                       TextColor="#9CC2D4"
+                       VerticalTextAlignment="Center" />
+            </HorizontalStackLayout>
             <HorizontalStackLayout Spacing="8" Margin="-6,0,0,0">
                 <CheckBox x:Name="DiagnosticCheck"
                           CheckedChanged="OnDiagnosticChanged"

@@ -19,6 +19,16 @@ namespace Sle.App.Capture;
 /// </summary>
 internal sealed class TlsInterceptor : IDisposable
 {
+    // h2 first, HTTP/1.1 behind it: a browser speaks h2 when it can, and an origin that does not
+    // offer it picks the second.
+    private static readonly List<SslApplicationProtocol> H2ThenHttp11 = new()
+    {
+        SslApplicationProtocol.Http2, SslApplicationProtocol.Http11
+    };
+
+    private static readonly List<SslApplicationProtocol> Http11Only =
+        new() { SslApplicationProtocol.Http11 };
+
     private readonly CertificateAuthority _authority;
     private readonly Func<X509Certificate?, X509Chain?, SslPolicyErrors, bool>? _upstreamPolicy;
 
@@ -37,39 +47,10 @@ internal sealed class TlsInterceptor : IDisposable
         string fallbackAuthority, Action<string, string, string, RequestHeaders?> emit,
         CancellationToken token, Action<byte[]>? headLog = null)
     {
-        var origin = new TcpClient();
+        var upstream = await ConnectOriginAsync(host, port, H2ThenHttp11, token);
+        if (upstream is null) return false;
 
-        try
-        {
-            await origin.ConnectAsync(host, port, token);
-            origin.NoDelay = true;
-        }
-        catch (Exception)
-        {
-            origin.Dispose();
-            return false;
-        }
-
-        var originTls = new SslStream(origin.GetStream(), leaveInnerStreamOpen: false,
-            (_, certificate, chain, errors) =>
-                _upstreamPolicy?.Invoke(certificate, chain, errors) ?? errors == SslPolicyErrors.None);
-
-        try
-        {
-            await originTls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-            {
-                TargetHost = host,
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
-            }, token);
-        }
-        catch (Exception)
-        {
-            // The real certificate did not validate: never impersonate it, relay it as before.
-            await originTls.DisposeAsync();
-            origin.Dispose();
-            return false;
-        }
+        var (origin, originTls) = upstream.Value;
 
         try
         {
@@ -83,39 +64,71 @@ internal sealed class TlsInterceptor : IDisposable
             return true;
         }
 
+        // The client may only be offered what the destination agreed to: relaying HTTP/2 bytes to an
+        // origin that chose HTTP/1.1 (or the reverse) would break the connection outright.
+        var originIsHttp2 = originTls.NegotiatedApplicationProtocol == SslApplicationProtocol.Http2;
+
         var sniHost = host;
 
         var clientTls = new SslStream(client, leaveInnerStreamOpen: true);
 
         try
         {
-            await clientTls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            try
             {
-                ServerCertificateSelectionCallback = (_, name) =>
+                await clientTls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
-                    if (!string.IsNullOrWhiteSpace(name)) sniHost = name;
-                    return _authority.GetLeaf(sniHost);
-                },
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                ClientCertificateRequired = false,
-                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
-            }, token);
-        }
-        catch (Exception)
-        {
-            // The application refused our certificate (pinning, or the CA is not trusted). The only
-            // true statement left about this connection is the host it was opened to.
-            emit("CONNECT", PayloadInspector.BuildUrl("https", fallbackAuthority, "/"), host, null);
+                    ServerCertificateSelectionCallback = (_, name) =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(name)) sniHost = name;
+                        return _authority.GetLeaf(sniHost);
+                    },
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    ClientCertificateRequired = false,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    ApplicationProtocols = originIsHttp2 ? H2ThenHttp11 : Http11Only
+                }, token);
+            }
+            catch (Exception)
+            {
+                // The application refused our certificate (pinning, or the CA is not trusted). The
+                // only true statement left about this connection is the host it was opened to.
+                emit("CONNECT", PayloadInspector.BuildUrl("https", fallbackAuthority, "/"), host, null);
+                return true;
+            }
 
-            await clientTls.DisposeAsync();
-            await originTls.DisposeAsync();
-            origin.Dispose();
-            return true;
-        }
+            var clientIsHttp2 = clientTls.NegotiatedApplicationProtocol == SslApplicationProtocol.Http2;
 
-        try
-        {
-            await PumpAsync(clientTls, originTls, sniHost, fallbackAuthority, emit, token, headLog);
+            // A client that only speaks HTTP/1.1 cannot be carried by the h2 session the destination
+            // opened. Nothing has been sent to that destination yet, so it is re-opened with HTTP/1.1
+            // alone; relaying the mismatch instead would corrupt the stream on both sides.
+            if (originIsHttp2 && !clientIsHttp2)
+            {
+                var http11 = await ConnectOriginAsync(host, port, Http11Only, token);
+
+                if (http11 is null ||
+                    http11.Value.Tls.NegotiatedApplicationProtocol != SslApplicationProtocol.Http11)
+                {
+                    // The destination insists on h2 and this client cannot speak it: record the one
+                    // fact that is still true and close, rather than pass bytes it cannot parse.
+                    if (http11 is not null)
+                    {
+                        await http11.Value.Tls.DisposeAsync();
+                        http11.Value.Socket.Dispose();
+                    }
+
+                    emit("CONNECT", PayloadInspector.BuildUrl("https", fallbackAuthority, "/"), sniHost,
+                        null);
+                    return true;
+                }
+
+                await originTls.DisposeAsync();
+                origin.Dispose();
+                (origin, originTls) = http11.Value;
+            }
+
+            await PumpAsync(clientTls, originTls, sniHost, fallbackAuthority, emit, token, headLog,
+                clientIsHttp2);
         }
         finally
         {
@@ -127,11 +140,53 @@ internal sealed class TlsInterceptor : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Opens and authenticates one connection to the destination with exactly the protocols it is
+    /// allowed to agree to, or returns null when it could not be authenticated at all.
+    /// </summary>
+    private async Task<(TcpClient Socket, SslStream Tls)?> ConnectOriginAsync(string host, int port,
+        List<SslApplicationProtocol> protocols, CancellationToken token)
+    {
+        var socket = new TcpClient();
+        SslStream? tls = null;
+
+        try
+        {
+            await socket.ConnectAsync(host, port, token);
+            socket.NoDelay = true;
+
+            tls = new SslStream(socket.GetStream(), leaveInnerStreamOpen: false,
+                (_, certificate, chain, errors) =>
+                    _upstreamPolicy?.Invoke(certificate, chain, errors) ?? errors == SslPolicyErrors.None);
+
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = host,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                ApplicationProtocols = protocols
+            }, token);
+
+            return (socket, tls);
+        }
+        catch (Exception)
+        {
+            // The destination could not be reached or its certificate did not validate: never
+            // impersonate it, relay it as before.
+            await (tls?.DisposeAsync() ?? ValueTask.CompletedTask);
+            socket.Dispose();
+            return null;
+        }
+    }
+
     private static async Task PumpAsync(SslStream clientTls, SslStream originTls, string sniHost,
         string fallbackAuthority, Action<string, string, string, RequestHeaders?> emit,
-        CancellationToken token, Action<byte[]>? headLog)
+        CancellationToken token, Action<byte[]>? headLog, bool http2)
     {
         var scanner = new HttpRequestScanner(headLog);
+
+        // A browser that negotiated h2 sends its URLs in HPACK header blocks, not in a request line.
+        var h2 = http2 ? new Http2RequestScanner() : null;
         var requests = new List<HttpRequestInfo>();
         var reported = false;
 
@@ -180,7 +235,8 @@ internal sealed class TlsInterceptor : IDisposable
 
                 if (read <= 0) break;
 
-                scanner.Feed(buffer.AsSpan(0, read), requests);
+                if (h2 is not null) h2.Feed(buffer.AsSpan(0, read), requests);
+                else scanner.Feed(buffer.AsSpan(0, read), requests);
 
                 foreach (var request in requests)
                 {

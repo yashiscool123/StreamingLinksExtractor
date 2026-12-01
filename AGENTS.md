@@ -62,6 +62,11 @@ One repo, one solution, one UI — two native capture engines:
   head the sniffer discards as unparsable — verbatim to `SLE_yyyyMMdd_HHmmss.requests.log` beside the
   CSV. It is a second file, it starts and stops with the capture that owns it, and it is never on
   unless the user switched it on.
+- **Force TCP for decrypted apps** (opt-in, default off, Android) drops UDP 443 for the applications
+  selected for decryption, so a browser's QUIC connections fall back to TLS over TCP where the
+  interceptor can read the path. It acts only while decryption is armed and at least one application
+  is selected; when decryption is off the switch does nothing. It can slow an app down or stop one
+  that will only speak QUIC, which both the UI text and the README say.
 - **Decrypt HTTPS for full paths** (opt-in, default off, Windows and Android) is the only way an
   HTTPS row can carry a path. Both platforms issue leaves from the same locally generated CA
   (`Sle.Core/Tls/CertificateIssuer.cs`); Windows trusts it in the current user's root store after its
@@ -143,6 +148,10 @@ src/Sle.Core/
                                 TLS ClientHello SNI, authority parsing
   Inspectors/HttpRequestScanner.cs stream reassembly: every request head in a keep-alive flow,
                                 body skipping, TLS / cleartext HTTP/2 detection
+  Inspectors/Http2RequestScanner.cs HTTP/2 frames of a decrypted connection: each stream's HEADERS
+                                block, HPACK decode, one URL + header list per request
+  Inspectors/Hpack.cs            HPACK decoder and the RFC 7541 Huffman table, with a dynamic table
+                                per connection direction; malformed input returns null, never throws
   Inspectors/RequestHeaders.cs   ordered request headers, case-insensitive lookup, redaction
   Inspectors/CredentialDetails.cs sensitive header/query detection, credentials column content
   Inspectors/RequestDetails.cs   header -> record column mapping (user agent, referer, credentials)
@@ -177,7 +186,7 @@ src/Sle.App/
     Capture/CertificateAuthority.cs opt-in local CA: PFX in the profile, per-host leaf certificates,
                                    trust check/install/remove in the current user's root store
     Capture/TlsInterceptor.cs      terminates TLS for one CONNECT tunnel (destination authenticated
-                                   first, HTTP/1.1 only) and records every decrypted request head
+                                   first, h2 or HTTP/1.1 by ALPN) and records every decrypted request
   src/Sle.Core/Tls/CertificateIssuer.cs  the CA both platforms issue from: root PFX, PEM, leaves
   Platforms/Android/Capture/AndroidCertificateAuthority.cs  trust check, PEM export, install screen
   Platforms/Android/Capture/VpnTunnel.cs (TcpFlow)  opt-in TLS termination for a selected app's flow
@@ -245,6 +254,15 @@ A change counts as done when the affected check was actually run and its output 
   segment, in 7-byte segments and one byte per segment, plus a non-default port, an absolute-form
   target, pipelined requests, a 3 KB signed query, preserved percent-encoding, a chunked body
   followed by another request, and the host-only TLS row.
+- Windows HTTPS HTTP/2 check: a throwaway harness in `%TEMP%` runs two real TLS origins (Kestrel on
+  loopback, one h2-only and one HTTP/1.1-only) and drives them through a real `CONNECT` tunnel with a
+  real `SocketsHttpHandler` client. It asserts the client really negotiated h2, that two requests on
+  one h2 connection each become a row with the exact path and query, that User-Agent, Referer and
+  Accept survive HPACK including Huffman-coded values, and that the HTTP/1.1-only origin leaves the
+  client on HTTP/1.1 while still yielding its full URL. A client that offers only HTTP/1.1 is covered
+  too: against an origin that accepts both, the destination is re-opened as HTTP/1.1 and the exact
+  path and User-Agent are still recorded; against an h2-only origin, the origin never receives the
+  request, the tunnel records the host row alone, and the client is closed with no reply.
 - Windows HTTPS-interception check: a throwaway harness in `%TEMP%` that compiles
   `CertificateAuthority.cs`/`TlsInterceptor.cs` and drives a real TLS client through a real TLS origin
   on loopback. It asserts the CA is created once and reused, two keep-alive requests over one decrypted
@@ -259,6 +277,11 @@ A change counts as done when the affected check was actually run and its output 
   an origin that idle-times that unused connection out (a paused player) must not take the decrypted
   stream down with a forwarded FIN. The released socket's read loop exits immediately and any byte
   still in flight on it is dropped, never buffered or forwarded into the stream the app is reading.
+-   Android QUIC-fallback check: the same `%TEMP%` tunnel harness arms decryption for one package with
+  the switch on and asserts that a UDP 443 datagram from that package is dropped (nothing relayed, a
+  status line naming the package) while the same datagram from an unselected package, a datagram on
+  another port, and every datagram with the switch off are still relayed; then a TCP SYN from the
+  selected package still gets its SYN-ACK, which is the fallback path the drop exists to cause.
 - Android IPTV click-path check: the same `%TEMP%` tunnel harness plays an SFVIPPlayer-style Stalker
   client against a local portal and asserts that every URL on the click path becomes its own row —
   the portal handshake, profile, genre and channel-list calls, the `create_link` that carries the
@@ -338,8 +361,13 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
   installs the exported PEM and picks the applications, which is the only way a non-rooted device can
   be made to trust it. The destination is authenticated against the platform's normal trust rules
   *before* the client is answered, and a destination that fails validation is relayed untouched.
-  Android also requires the CA to be present in the user store before the tunnel is armed. ALPN is not
-  offered, so both legs stay on HTTP/1.1, which is the only HTTP the interceptor can read. Never
+  Android also requires the CA to be present in the user store before the tunnel is armed. ALPN is
+  offered as h2 with http/1.1 behind it, so the interceptor reads both: the destination's choice is
+  the only one passed to the client, because mixing an h2 origin with an HTTP/1.1 client would relay
+  bytes the far side cannot parse, and an origin that does not offer h2 leaves the connection on
+  HTTP/1.1. A client that offers only HTTP/1.1 re-opens the destination as HTTP/1.1 before a byte is
+  sent; when the destination insists on h2, the host is recorded and the connection closed rather
+  than relay a request neither side can parse. Never
   enable it by default, never decrypt an app the user did not select, never weaken upstream validation
   to make interception succeed, and never log or export the CA private key.
 
@@ -350,7 +378,11 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
   one is captured; do not quietly imply more.
 - HTTPS with decryption on: paths are recorded, but a pinned application rejects the local CA and its
   stream fails until the option is switched off (Windows) or that app is unticked (Android, KI-14).
-- QUIC/HTTP3 (UDP 443) is not captured.
+  Both HTTP/2 and HTTP/1.1 are read: an h2 origin yields its paths and headers through HPACK, and an
+  origin without h2 leaves the client on HTTP/1.1, read exactly as before.
+- QUIC/HTTP3 (UDP 443) is not captured. With **Force TCP for decrypted apps** on, QUIC is dropped
+  for the selected apps so they fall back to TLS over TCP and their paths are recorded; apps that
+  will not fall back lose their connection, and this is why the switch is off by default.
 - A link the server hands over (a cross-origin redirect target, or a portal's `create_link` reply) is a
   row with no request headers: the application may never have used it, and if it did, the request it
   made is a second row of its own. Same-origin redirects are left to that request row. This reads
