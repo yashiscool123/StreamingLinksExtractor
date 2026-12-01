@@ -100,7 +100,8 @@ requests, reads every request head on a reused connection (forwarding each reque
 head starts at the right byte), peeks at the TLS ClientHello for SNI, and maps each accepted
 connection's local port to a PID with `GetExtendedTcpTable`.
 
-Neither engine decrypts TLS, installs a certificate, or requires root/administrator.
+Neither engine requires root or administrator, and neither decrypts TLS unless the opt-in is switched
+on.
 
 ## Repository layout
 
@@ -149,13 +150,14 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
 - **HTTPS paths need the opt-in decryption.** By default an HTTPS row carries the host and port,
   which is what identifies a stream's CDN. Plain HTTP is captured in full either way: path, query
   string, port and percent-encoding byte for byte.
-- **Decrypt HTTPS for full paths** (Windows, off by default) generates a local certificate authority,
-  asks you to trust it for your own Windows account, and then records the full path, query string and
-  headers of HTTPS requests. Two things still fail while it is on: applications that pin certificates
-  reject the certificate and their streams stop working, and servers that only speak HTTP/2 are not
-  readable (SLE offers HTTP/1.1). Switch it off to go back to the previous behaviour, which also
-  removes the trust entry. Android cannot do this: Android 11+ blocks an app from starting a CA
-  install, apps since Android 7 ignore user-added CAs, and a system CA needs root.
+- **Decrypt HTTPS for full paths** (off by default) generates a local certificate authority and then
+  records the full path, query string and headers of HTTPS requests. On Windows it asks you to trust
+  the CA for your own account and removes that trust when you switch the option off. On Android it
+  saves `SLE-ca.pem` to Download and opens the system screen that installs it, because Android 11+
+  blocks an app from starting that install; only the apps you tick in **Choose apps** are decrypted,
+  since an app that rejects user-added certificates would otherwise lose its streams. Two things still
+  fail while it is on: applications that pin certificates, and servers that only speak HTTP/2 (SLE
+  offers HTTP/1.1).
 - **QUIC/HTTP3** (UDP 443) is not captured on either platform.
 - Windows apps that ignore the system proxy (some games, custom network stacks) are not captured.
 - Android versions below 10 (API 29) cannot attribute traffic to an app; rows say `Unknown app`.

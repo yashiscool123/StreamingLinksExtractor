@@ -55,10 +55,11 @@ One repo, one solution, one UI — two native capture engines:
   stream that requests the same segment 200 times writes 200 rows, each with its own timestamp and
   headers. The in-memory list (`CaptureStore`) still collapses repeats per (application, URL) and
   counts them; the `hits` column stays in place and a row written by the CSV writer carries `1`.
-- **Decrypt HTTPS for full paths** (Windows, opt-in, default off) is the only way an HTTPS row can
-  carry a path. It generates a local CA, trusts it only in the current user's root store after the
-  Windows prompt, and records full paths for applications that accept it. Off means the row is the
-  host and port, which stays the default.
+- **Decrypt HTTPS for full paths** (opt-in, default off, Windows and Android) is the only way an
+  HTTPS row can carry a path. Both platforms issue leaves from the same locally generated CA
+  (`Sle.Core/Tls/CertificateIssuer.cs`); Windows trusts it in the current user's root store after its
+  own prompt, while Android cannot: the user installs the exported PEM by hand and then picks the
+  applications to decrypt. Off means the row is the host and port, which stays the default.
 
 ## 3. Platform Truths (verified; do not re-litigate)
 
@@ -115,12 +116,13 @@ code delivers and what nobody can deliver must stay separated in every answer:
   behaviour on all three.
 - Delivered by default: for plain HTTP every request's complete URL with its exact query string;
   for HTTPS the SNI host and port (`https://host/`, `https://host:8443/`).
-- On Windows only, opt-in: the **full path and query of an HTTPS request**, through TLS interception
-  with a locally generated CA the user trusts for their own account. It is off by default, it breaks
-  applications that pin certificates, and nothing about it is silent (`KnownIssues.md` KI-01, KI-14).
-- Not deliverable by any app on Android without root, a device owner, or a user-installed CA the app
-  opts into: **the full path of an HTTPS request**. TLS is end-to-end encrypted, Android 11+ refuses an
-  app-started CA install prompt, and API 24+ apps ignore user-added CAs.
+- Opt-in, off by default: the **full path and query of an HTTPS request**, through TLS interception
+  with a locally generated CA. Windows: the CA goes into `CurrentUser\Root` after the Windows prompt.
+  Android: the user installs the exported PEM by hand, which Android 11+ requires, and selects the
+  applications to decrypt, because API 24+ apps ignore user-added CAs unless they opt in. Breaking a
+  pinned application is the cost and is never silent (`KnownIssues.md` KI-01, KI-14).
+- Still out of reach without root or a device owner: the full path of an HTTPS request from an
+  application the user did not select, or from one that pins its certificates.
 - QUIC/HTTP3 traffic (UDP 443) is not captured on either platform. Android relays UDP only for DNS.
 - Apps that ignore the Windows system proxy, or Android apps excluded from the VPN by the user, are
   invisible to SLE.
@@ -169,6 +171,9 @@ src/Sle.App/
                                    trust check/install/remove in the current user's root store
     Capture/TlsInterceptor.cs      terminates TLS for one CONNECT tunnel (destination authenticated
                                    first, HTTP/1.1 only) and records every decrypted request head
+  src/Sle.Core/Tls/CertificateIssuer.cs  the CA both platforms issue from: root PFX, PEM, leaves
+  Platforms/Android/Capture/AndroidCertificateAuthority.cs  trust check, PEM export, install screen
+  Platforms/Android/Capture/VpnTunnel.cs (TcpFlow)  opt-in TLS termination for a selected app's flow
 ```
 
 ## 6. Build & Run
@@ -238,6 +243,10 @@ A change counts as done when the affected check was actually run and its output 
   does not validate falls back to the byte tunnel without consuming client bytes, and a client that
   rejects the CA still yields its host-and-port row. It never installs a certificate: the test client
   trusts the CA explicitly.
+- Android HTTPS-interception check: the same `%TEMP%` tunnel harness drives a real TLS client and a
+  real TLS origin through `VpnTunnel` and asserts a selected app's full-path row, that an unselected
+  app is relayed untouched, and that a destination failing validation falls back to the byte relay
+  with its host row intact.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
@@ -297,12 +306,15 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 - Credentials are opt-in (`Capture credentials`, default off). Without it the `credentials` column is
   empty and authorization/cookie header values are recorded as `<redacted>`; never make that default
   on, and never lower the redaction to "help" a capture.
-- TLS interception is opt-in, Windows only, and default off. When it is on: the CA is generated
-  locally, trusted only in `CurrentUser\Root` after the Windows prompt, removed from the store when the
-  option is switched off, and never installed by a background action. The destination is authenticated
-  against the machine's normal trust rules *before* the client is answered, and a destination that
-  fails validation is relayed untouched. ALPN is not offered, so both legs stay on HTTP/1.1, which is
-  the only HTTP the interceptor can read. Never enable it by default, never weaken upstream validation
+- TLS interception is opt-in, default off, and gated the same way on both platforms. When it is on:
+  the CA is generated locally; Windows trusts it only in `CurrentUser\Root` after its prompt and
+  removes it when the option is switched off, and Android never installs anything itself — the user
+  installs the exported PEM and picks the applications, which is the only way a non-rooted device can
+  be made to trust it. The destination is authenticated against the platform's normal trust rules
+  *before* the client is answered, and a destination that fails validation is relayed untouched.
+  Android also requires the CA to be present in the user store before the tunnel is armed. ALPN is not
+  offered, so both legs stay on HTTP/1.1, which is the only HTTP the interceptor can read. Never
+  enable it by default, never decrypt an app the user did not select, never weaken upstream validation
   to make interception succeed, and never log or export the CA private key.
 
 ## 12. Known Limits & Failure Modes
@@ -310,8 +322,8 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 - HTTPS without decryption: host/SNI and port only, never the path, and no request headers exist for
   such a row — `headers`, `user_agent` and `credentials` stay empty. The window shows a hint whenever
   one is captured; do not quietly imply more.
-- HTTPS with decryption on (Windows): paths are recorded, but a pinned application rejects the local
-  CA and its stream fails until the option is switched off (KI-14).
+- HTTPS with decryption on: paths are recorded, but a pinned application rejects the local CA and its
+  stream fails until the option is switched off (Windows) or that app is unticked (Android, KI-14).
 - QUIC/HTTP3 (UDP 443) is not captured.
 - Android below API 10 cannot attribute flows to apps (`Unknown app`).
 - Android: a second VPN (or the OS) can take the tunnel; capture stops with the system's revoke
@@ -389,8 +401,8 @@ unzip -l dist/SLE-<v>-windows-universal.zip | grep -E "windows-(x64|arm64)/Sle.A
 
 ## 15. Not Planned
 
-- TLS interception or CA installation on Android: an app cannot install one (Android 11+), API 24+
-  apps ignore user-added CAs and a system CA needs root (`KnownIssues.md` KI-01).
+- Installing a CA from the app on Android (Android 11+ refuses it) or decrypting an application that
+  rejects user-added certificates; those rows stay host-only (`KnownIssues.md` KI-01, KI-14).
 - Root-only packet capture, or bundling tcpdump/libpcap.
 - Cloud upload, accounts, sync, or any server component.
 - iOS, macOS or Linux targets (the capture engines do not exist there in this design).

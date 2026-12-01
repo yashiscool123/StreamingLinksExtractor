@@ -1,8 +1,12 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using Sle.Core.Inspectors;
 using Sle.Core.Models;
+using Sle.Core.Tls;
 
 namespace Sle.App.Capture;
 
@@ -44,10 +48,11 @@ internal sealed class VpnTunnel
 
     private readonly List<IPAddress> _resolvers = new();
     private readonly byte[] _buffer = new byte[65_536];
+    private readonly VpnTlsOptions? _tlsOptions;
 
     public VpnTunnel(Stream upstream, Stream downstream, Func<int, bool> protect,
         Action<CaptureRecord> emit, Action<string> log, IEnumerable<IPAddress>? resolvers,
-        bool includeCredentials)
+        bool includeCredentials, VpnTlsOptions? tls = null)
     {
         _upstream = upstream;
         _downstream = downstream;
@@ -55,6 +60,7 @@ internal sealed class VpnTunnel
         _emit = emit;
         _log = log;
         _includeCredentials = includeCredentials;
+        _tlsOptions = tls;
         if (resolvers is not null) _resolvers.AddRange(resolvers);
         if (_resolvers.Count == 0) _resolvers.Add(IPAddress.Parse("1.1.1.1"));
     }
@@ -165,6 +171,7 @@ internal sealed class VpnTunnel
                 new IPAddress(BitConverter.GetBytes(dstIp)), dstPort);
             flow.Application = app.App;
             flow.Package = app.Package;
+            flow.EnableInterception(_tlsOptions);
 
             flow.Open();
             return;
@@ -420,26 +427,11 @@ internal sealed class VpnTunnel
                 _clientSeq += length;
                 SendPacket(PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
 
-                lock (_sendGate)
-                {
-                    if (_connected && _stream is not null)
-                    {
-                        try
-                        {
-                            _stream.Write(payload, 0, payload.Length);
-                        }
-                        catch (Exception)
-                        {
-                            Close();
-                        }
-                    }
-                    else
-                    {
-                        _pending.Add(payload);
-                    }
-                }
+                // Opt-in decryption holds the ClientHello back until it knows whether this flow is
+                // one it should terminate; everything else is forwarded exactly as before.
+                if (OfferToInterceptor(payload)) return;
 
-                Sniff(payload);
+                ForwardRaw(payload);
             }
             else
             {
@@ -546,6 +538,458 @@ internal sealed class VpnTunnel
             });
         }
 
+        // ---- opt-in HTTPS decryption -------------------------------------------------------------
+
+        private VpnTlsOptions? _tlsOptions;
+        private readonly object _tlsGate = new();
+        private readonly BlockingCollection<byte[]> _clientBytes = new(new ConcurrentQueue<byte[]>());
+
+        private byte[] _hello = new byte[8192];
+        private int _helloLength;
+        private int _helloNeeded;
+        private bool _tlsDecided;
+        private bool _tlsActive;
+        private string _sni = string.Empty;
+        private SslStream? _clientTls;
+        private SslStream? _originTls;
+        private TcpClient? _tlsOrigin;
+        private TcpClient? _bridge;
+
+        /// <summary>Arms decryption for this flow only when its application was chosen by the user.</summary>
+        public void EnableInterception(VpnTlsOptions? options)
+        {
+            _tlsOptions = options is not null && options.Packages.Contains(Package) ? options : null;
+        }
+
+        /// <summary>
+        /// Buffers the TLS ClientHello and then either terminates TLS or releases the flow untouched.
+        /// Returns true when the payload was consumed here.
+        /// </summary>
+        private bool OfferToInterceptor(byte[] payload)
+        {
+            if (_tlsOptions is null) return false;
+
+            lock (_tlsGate)
+            {
+                if (_tlsDecided) return _tlsActive && Enqueue(payload);
+
+                AppendHello(payload);
+                return true;
+            }
+        }
+
+        private void AppendHello(byte[] payload)
+        {
+            if (_helloLength + payload.Length > 64 * 1024)
+            {
+                FallBackToRaw();
+                return;
+            }
+
+            if (_helloLength + payload.Length > _hello.Length)
+            {
+                Array.Resize(ref _hello, Math.Max(_helloLength + payload.Length, _hello.Length * 2));
+            }
+
+            Array.Copy(payload, 0, _hello, _helloLength, payload.Length);
+            _helloLength += payload.Length;
+
+            if (_helloNeeded == 0 && _helloLength >= 5)
+            {
+                // Not a TLS handshake record: the plaintext scanner keeps the flow.
+                if (_hello[0] != 0x16 || _hello[1] != 0x03)
+                {
+                    FallBackToRaw();
+                    return;
+                }
+
+                _helloNeeded = 5 + ((_hello[3] << 8) | _hello[4]);
+
+                if (_helloNeeded > 64 * 1024)
+                {
+                    FallBackToRaw();
+                    return;
+                }
+            }
+
+            if (_helloNeeded == 0 || _helloLength < _helloNeeded) return;
+
+            var hello = _hello.AsSpan(0, _helloLength).ToArray();
+
+            if (!PayloadInspector.TryParseTlsServerName(hello, out var sni))
+            {
+                FallBackToRaw();
+                return;
+            }
+
+            var options = _tlsOptions!;
+            _tlsDecided = true;
+            _tlsActive = true;
+            _sni = sni;
+
+            _ = Task.Run(() => RunInterceptionAsync(options, sni, hello));
+        }
+
+        /// <summary>Releases every held-back byte into the ordinary relay, in order.</summary>
+        private void FallBackToRaw()
+        {
+            _tlsDecided = true;
+            _tlsActive = false;
+
+            ForwardRaw(_hello.AsSpan(0, _helloLength).ToArray());
+            _helloLength = 0;
+
+            while (_clientBytes.TryTake(out var queued)) ForwardRaw(queued);
+        }
+
+        private bool Enqueue(byte[] payload)
+        {
+            try
+            {
+                _clientBytes.Add(payload);
+            }
+            catch (Exception)
+            {
+                // The flow closed while the handshake was running.
+            }
+
+            return true;
+        }
+
+        private void ForwardRaw(byte[] payload)
+        {
+            lock (_sendGate)
+            {
+                if (_connected && _stream is not null)
+                {
+                    try
+                    {
+                        _stream.Write(payload, 0, payload.Length);
+                    }
+                    catch (Exception)
+                    {
+                        Close();
+                        return;
+                    }
+                }
+                else
+                {
+                    _pending.Add(payload);
+                }
+            }
+
+            Sniff(payload);
+        }
+
+        /// <summary>
+        /// Authenticates the destination first, then answers the application with a locally signed
+        /// certificate. Any failure on the way in hands the flow back to the plain relay.
+        /// </summary>
+        private async Task RunInterceptionAsync(VpnTlsOptions options, string sni, byte[] hello)
+        {
+            var origin = new TcpClient();
+            SslStream? originTls = null;
+
+            try
+            {
+                var address = new IPAddress(BitConverter.GetBytes(_serverIp));
+                await origin.ConnectAsync(address, _serverPort);
+                origin.NoDelay = true;
+
+                originTls = new SslStream(origin.GetStream(), leaveInnerStreamOpen: false);
+                await originTls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = sni,
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    RemoteCertificateValidationCallback = options.ValidateOrigin
+                }).WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (Exception ex)
+            {
+                _owner._log("decrypt: destination handshake failed (" + ex.Message + ")");
+                originTls?.Dispose();
+                origin.Dispose();
+
+                lock (_tlsGate)
+                {
+                    _tlsActive = false;
+                    FallBackToRaw();
+                }
+
+                return;
+            }
+
+            _tlsOrigin = origin;
+            _originTls = originTls;
+
+            // The application side is bridged through a loopback socket: TLS needs an ordinary
+            // asynchronous stream, and the tunnel's byte queue is not one. A read parked on the queue
+            // would otherwise hold the reply back.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            TcpClient pipe;
+            TcpClient peer;
+
+            try
+            {
+                listener.Start();
+
+                var accept = listener.AcceptTcpClientAsync();
+                pipe = new TcpClient();
+                await pipe.ConnectAsync(IPAddress.Loopback,
+                    ((IPEndPoint)listener.LocalEndpoint!).Port);
+
+                peer = await accept.WaitAsync(TimeSpan.FromSeconds(5));
+                listener.Stop();
+            }
+            catch (Exception ex)
+            {
+                _owner._log("decrypt: no local bridge (" + ex.Message + ")");
+                listener.Stop();
+                originTls.Dispose();
+                origin.Dispose();
+
+                lock (_tlsGate)
+                {
+                    _tlsActive = false;
+                    FallBackToRaw();
+                }
+
+                return;
+            }
+
+            _bridge = pipe;
+            var bridge = BridgeAsync(pipe, peer, hello);
+
+            var clientTls = new SslStream(peer.GetStream(), leaveInnerStreamOpen: false);
+
+            try
+            {
+                await clientTls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificateSelectionCallback = (_, _) => options.Issuer.GetLeaf(sni),
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    ClientCertificateRequired = false,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                }).WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (Exception)
+            {
+                // The application does not trust the local CA (or pins its own certificate).
+                // Capture keeps the one thing that is still true: the host it connected to.
+                _owner._log("decrypt: " + Package + " refused the local CA for " + sni);
+                EmitTls(sni);
+                clientTls.Dispose();
+                Close();
+                return;
+            }
+
+            _clientTls = clientTls;
+            await PumpDecryptedAsync(clientTls, originTls, sni);
+
+            try
+            {
+                await bridge;
+            }
+            catch (Exception)
+            {
+                // ignored
+            }
+        }
+
+        /// <summary>
+        /// Carries plaintext between the application and the destination; either direction ending
+        /// stops both, so a client that goes away does not leave a task parked on the destination.
+        /// </summary>
+        private async Task PumpDecryptedAsync(SslStream clientTls, SslStream originTls, string sni)
+        {
+            var scanner = new HttpRequestScanner();
+            var requests = new List<HttpRequestInfo>();
+            var reported = false;
+            var originEnded = false;
+
+            using var pump = CancellationTokenSource.CreateLinkedTokenSource(_owner._cts.Token);
+
+            var downstream = Task.Run(async () =>
+            {
+                var buffer = new byte[16_384];
+                try
+                {
+                    while (!pump.IsCancellationRequested)
+                    {
+                        var read = await originTls.ReadAsync(buffer, pump.Token);
+
+                        if (read <= 0)
+                        {
+                            originEnded = true;
+                            break;
+                        }
+
+                        await clientTls.WriteAsync(buffer.AsMemory(0, read), pump.Token);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Either side closed.
+                }
+                finally
+                {
+                    pump.Cancel();
+                }
+            }, pump.Token);
+
+            var up = new byte[16_384];
+
+            try
+            {
+                while (!pump.IsCancellationRequested)
+                {
+                    int read;
+                    try
+                    {
+                        read = await clientTls.ReadAsync(up, pump.Token);
+                    }
+                    catch (Exception)
+                    {
+                        break;
+                    }
+
+                    if (read <= 0) break;
+
+                    scanner.Feed(up.AsSpan(0, read), requests);
+
+                    foreach (var request in requests)
+                    {
+                        EmitDecryptedRequest(request, sni);
+                        reported = true;
+                    }
+
+                    requests.Clear();
+
+                    try
+                    {
+                        await originTls.WriteAsync(up.AsMemory(0, read), pump.Token);
+                    }
+                    catch (Exception)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Connection torn down mid-stream.
+            }
+            finally
+            {
+                pump.Cancel();
+            }
+
+            if (!reported) EmitTls(sni);
+
+            try
+            {
+                await downstream;
+            }
+            catch (Exception)
+            {
+                // ignored
+            }
+
+            if (originEnded)
+            {
+                SendPacket(PacketUtil.FlagFin | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
+                Close();
+            }
+        }
+
+        /// <summary>One decrypted request, with the path and query string the application sent.</summary>
+        private void EmitDecryptedRequest(HttpRequestInfo request, string sni)
+        {
+            var hostHeader = request.Headers.Get("Host");
+            var authority = string.IsNullOrEmpty(hostHeader)
+                ? PayloadInspector.BuildAuthority(sni, _serverPort, 443)
+                : hostHeader;
+
+            if (!PayloadInspector.TrySplitAbsoluteTarget(request.Target, out _, out _, out var pathAndQuery))
+                pathAndQuery = "/";
+
+            var record = new CaptureRecord
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                LastSeenUtc = DateTimeOffset.UtcNow,
+                Application = Application,
+                ProcessId = Package,
+                Host = string.IsNullOrEmpty(request.Host) ? sni : request.Host,
+                Scheme = "https",
+                Method = request.Method,
+                Url = PayloadInspector.BuildUrl("https", authority, pathAndQuery),
+                Engine = "android-vpn"
+            };
+
+            RequestDetails.Apply(record, request.Headers, _owner._includeCredentials);
+            _owner.Emit(record);
+        }
+
+        /// <summary>
+        /// Copies the application's tunnel bytes into the loopback socket TLS reads from, and the TLS
+        /// replies back out as packets.
+        /// </summary>
+        private async Task BridgeAsync(TcpClient pipe, TcpClient peer, byte[] hello)
+        {
+            using var pump = CancellationTokenSource.CreateLinkedTokenSource(_owner._cts.Token);
+
+            var pipeStream = pipe.GetStream();
+
+            var toTls = Task.Run(async () =>
+            {
+                try
+                {
+                    await pipeStream.WriteAsync(hello, pump.Token);
+
+                    while (!pump.IsCancellationRequested)
+                    {
+                        if (_clientBytes.TryTake(out var next, 200))
+                            await pipeStream.WriteAsync(next, pump.Token);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Either side closed.
+                }
+                finally
+                {
+                    pump.Cancel();
+                }
+            }, pump.Token);
+
+            var toTunnel = Task.Run(async () =>
+            {
+                var buffer = new byte[32_768];
+
+                try
+                {
+                    while (!pump.IsCancellationRequested)
+                    {
+                        var read = await pipeStream.ReadAsync(buffer, pump.Token);
+                        if (read <= 0) break;
+
+                        SendPacket(PacketUtil.FlagPsh | PacketUtil.FlagAck, buffer.AsSpan(0, read));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Either side closed.
+                }
+                finally
+                {
+                    pump.Cancel();
+                }
+            }, pump.Token);
+
+            await Task.WhenAll(toTls, toTunnel);
+        }
+
         internal void SendPacket(byte flags, ReadOnlySpan<byte> payload)
         {
             if (_closed) return;
@@ -561,6 +1005,25 @@ internal sealed class VpnTunnel
         {
             if (_closed) return;
             _closed = true;
+
+            try
+            {
+                _clientBytes.CompleteAdding();
+            }
+            catch (Exception)
+            {
+                // ignored
+            }
+
+            _clientTls?.Dispose();
+            _clientTls = null;
+            _originTls?.Dispose();
+            _originTls = null;
+            _tlsOrigin?.Dispose();
+            _tlsOrigin = null;
+            _bridge?.Dispose();
+            _bridge = null;
+
             try
             {
                 _socket?.Shutdown(SocketShutdown.Both);
@@ -699,3 +1162,7 @@ internal sealed class VpnTunnel
         }
     }
 }
+
+/// <summary>Opt-in HTTPS decryption, limited to the applications the user selected.</summary>
+internal sealed record VpnTlsOptions(CertificateIssuer Issuer, HashSet<string> Packages,
+    RemoteCertificateValidationCallback? ValidateOrigin = null);

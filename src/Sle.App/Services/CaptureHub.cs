@@ -157,10 +157,45 @@ public static class CaptureHub
         }
 #endif
 
+#if ANDROID
+        try
+        {
+            using var issuer = Sle.App.Capture.AndroidCertificateAuthority.LoadOrCreate();
+
+            // Android will not install a CA for the app, so nothing is decrypted until the user has
+            // installed the exported certificate themselves.
+            if (enabled && !Sle.App.Capture.AndroidCertificateAuthority.IsTrusted(issuer))
+            {
+                Sle.App.Capture.AndroidCertificateAuthority.ExportPem(issuer);
+                Sle.App.Capture.AndroidCertificateAuthority.OpenInstallSettings();
+                return false;
+            }
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+#endif
+
         _settings.TlsInterception = enabled;
         SaveSettings();
         Changed?.Invoke();
         return true;
+    }
+
+    /// <summary>Android: the applications whose HTTPS traffic may be decrypted.</summary>
+    public static void SetDecryptPackages(IEnumerable<string> packages)
+    {
+        var chosen = packages
+            .Where(package => !string.IsNullOrWhiteSpace(package))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (_settings.DecryptPackages.SequenceEqual(chosen)) return;
+
+        _settings.DecryptPackages = chosen;
+        SaveSettings();
+        Changed?.Invoke();
     }
 
     /// <summary>Opt-in capture of credentials; applies the next time capture starts.</summary>

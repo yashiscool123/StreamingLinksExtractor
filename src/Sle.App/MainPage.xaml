@@ -33,10 +33,24 @@
                 <CheckBox x:Name="DecryptCheck"
                           CheckedChanged="OnDecryptChanged"
                           Color="#1F7A4D" />
-                <Label Text="Decrypt HTTPS for full paths (installs a local CA)"
+                <Label x:Name="DecryptLabel"
+                       Text="Decrypt HTTPS for full paths (installs a local CA)"
                        FontSize="13"
                        TextColor="#9CC2D4"
                        VerticalTextAlignment="Center" />
+            </HorizontalStackLayout>
+            <HorizontalStackLayout x:Name="DecryptAppsRow"
+                                   Spacing="8"
+                                   Margin="-6,0,0,0"
+                                   IsVisible="False">
+                <Button x:Name="DecryptAppsButton"
+                        Text="Choose apps…"
+                        Clicked="OnDecryptAppsClicked"
+                        BackgroundColor="#14384A"
+                        TextColor="#E9F4F9"
+                        FontSize="13"
+                        Padding="12,6"
+                        CornerRadius="6" />
             </HorizontalStackLayout>
             <Label x:Name="HostOnlyHintLabel"
                    Text="HTTPS rows show the server host and port only: TLS encrypts the path and query string, so they never reach the app."

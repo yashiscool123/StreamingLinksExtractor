@@ -23,47 +23,49 @@ boundary · **Unverified**: implemented and compiled, but never exercised on tha
 ## Capture coverage
 
 ### KI-01 — HTTPS request paths need the opt-in decryption
-**Status:** Opt-in on Windows · By design on Android · **Area:** both engines
+**Status:** Opt-in on both platforms · **Area:** both engines
 
 Without decryption an HTTPS row carries the contacted host and port only (`https://host/`, or
 `https://host:8443/` when the connection does not use 443); `headers`, `user_agent`, `referer`,
 `accept`, `content_type`, `range` and `credentials` stay empty for it. The path, segment name and
 query string of an HTTPS request are invisible.
 
-On Windows, **Decrypt HTTPS for full paths** closes that gap: the proxy terminates TLS with a locally
-generated CA that the user trusted for their own account, then records the path, the exact query
-string and the headers exactly as it does for plain HTTP. It is off by default, and the next section
-is why Android cannot have the same switch.
+**Decrypt HTTPS for full paths** closes that gap on both platforms, and it is off by default. On
+Windows the proxy terminates TLS with a CA the user trusted for their own account, then records the
+path, the exact query string and the headers exactly as it does for plain HTTP. On Android the same
+switch works differently by necessity: the user installs the exported `SLE-ca.pem` in *Settings →
+Security → Encryption & credentials → Install a certificate → CA certificate*, and only the
+applications they tick are decrypted. Everything else keeps its streams, because transparently
+intercepting an app that pins certificates turns working playback into a certificate error.
 
 A transparent MITM needs a trusted CA on the device and breaks every app that pins certificates, so it
 is off unless the user asks for it (`AGENTS.md` §4, §11, §15).
 
-**Why a CA generated and installed by the app cannot fix it** (checked against the platform docs,
-2026-12):
+**Why the app cannot install the CA itself** (checked against the platform docs, 2026-12):
 
 - Since Android 11 an app cannot even ask: `KeyChain.createInstallIntent()` refuses CA certificates
   ("CA certificates can put your privacy at risk and must be installed in Settings"), so the user has
-  to install it by hand in *Settings → Security → Encryption & credentials*.
+  to install it by hand.
 - Installing one silently is reserved for a device or profile owner through
   `DevicePolicyManager.installCaCert`; a normal app cannot do it, and registering as a device admin
   is not enough.
 - Since Android 7 (API 24) apps do not trust user-added CAs unless they opt in with a
   `networkSecurityConfig`; a CA trusted system-wide needs root.
 
-So a generated CA would not be trusted by the applications being captured, and terminating their TLS
-would turn working streams into certificate errors: capture would get worse, not better.
+So the manual install is the only path, and applications that ignore user-added CAs keep their
+host-and-port rows: capture records less for them, never a broken stream.
 
-### KI-14 — Windows HTTPS decryption breaks apps that pin certificates
-**Status:** By design (the cost of the opt-in) · **Area:** Windows
+### KI-14 — HTTPS decryption breaks apps that pin certificates
+**Status:** By design (the cost of the opt-in) · **Area:** both engines
 
 While **Decrypt HTTPS for full paths** is on, an application that pins its TLS certificate — many
 streaming players and banking apps — rejects the locally signed one. That connection then fails with a
-certificate error and the row falls back to host and port; the app keeps working again as soon as the
-option is switched off. Servers that only speak HTTP/2 are not readable either, because the
+certificate error and the row falls back to host and port; the app keeps working again as soon as it
+is no longer decrypted. Servers that only speak HTTP/2 are not readable either, because the
 interceptor offers HTTP/1.1 only.
 
-**Workaround:** leave the option off for those apps, or capture them on Android, where nothing is
-decrypted.
+**Workaround:** on Windows switch the option off; on Android leave that app unticked in **Choose
+apps**, which is the reason that list exists.
 
 ### KI-02 — QUIC/HTTP3 traffic is not captured
 **Status:** By design · **Area:** both engines

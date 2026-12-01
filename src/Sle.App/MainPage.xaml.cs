@@ -77,8 +77,13 @@ public partial class MainPage : ContentPage
         DecryptCheck.IsChecked = CaptureHub.Settings.TlsInterception;
         DecryptCheck.IsEnabled = !running;
 #if ANDROID
-        // HTTPS decryption is a Windows feature: Android cannot trust a CA it installs itself.
-        DecryptCheck.IsVisible = false;
+        // Android decrypts only for the apps the user picked, and only through a CA they installed.
+        var chosen = CaptureHub.Settings.DecryptPackages.Count;
+        DecryptLabel.Text = chosen == 0
+            ? "Decrypt HTTPS for selected apps (needs the local CA)"
+            : $"Decrypt HTTPS for {chosen} selected app{(chosen == 1 ? string.Empty : "s")}";
+        DecryptAppsRow.IsVisible = true;
+        DecryptAppsButton.IsEnabled = !running;
 #endif
         _syncingCredentials = false;
 
@@ -108,18 +113,41 @@ public partial class MainPage : ContentPage
         CaptureHub.SetCaptureCredentials(e.Value);
     }
 
-    private void OnDecryptChanged(object? sender, CheckedChangedEventArgs e)
+    private async void OnDecryptChanged(object? sender, CheckedChangedEventArgs e)
     {
         if (_syncingCredentials) return;
-        if (CaptureHub.SetTlsInterception(e.Value)) return;
 
-        _syncingCredentials = true;
-        DecryptCheck.IsChecked = false;
-        _syncingCredentials = false;
+        if (!CaptureHub.SetTlsInterception(e.Value))
+        {
+            _syncingCredentials = true;
+            DecryptCheck.IsChecked = false;
+            _syncingCredentials = false;
 
-        _ = DisplayAlertAsync("HTTPS decryption not enabled",
-            "Windows did not accept the local certificate, so HTTPS stays encrypted. " +
-            "Approve the security prompt and switch it on again.", "OK");
+#if ANDROID
+            await DisplayAlertAsync("Install the certificate first",
+                "SLE-ca.pem was saved to Download. Open Settings → Security → Encryption & credentials → " +
+                "Install a certificate → CA certificate, choose that file, then switch decryption on again.", "OK");
+#else
+            await DisplayAlertAsync("HTTPS decryption not enabled",
+                "Windows did not accept the local certificate, so HTTPS stays encrypted. " +
+                "Approve the security prompt and switch it on again.", "OK");
+#endif
+            return;
+        }
+
+        RefreshChrome();
+
+#if ANDROID
+        if (e.Value && CaptureHub.Settings.DecryptPackages.Count == 0)
+            await Navigation.PushModalAsync(new DecryptAppsPage());
+#endif
+    }
+
+    private void OnDecryptAppsClicked(object? sender, EventArgs e)
+    {
+#if ANDROID
+        _ = Navigation.PushModalAsync(new DecryptAppsPage());
+#endif
     }
 
     private async void OnChooseFolderClicked(object? sender, EventArgs e)

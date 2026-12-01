@@ -29,10 +29,18 @@ public sealed class AppSettings
     public bool CaptureCredentials { get; set; }
 
     /// <summary>
-    /// Windows only, off by default: decrypt HTTPS through a local CA so the request path and query
-    /// string can be recorded. Nothing is intercepted unless the CA is trusted by this profile.
+    /// Opt-in, off by default: decrypt HTTPS through a local CA so the request path and query string
+    /// can be recorded. Nothing is intercepted unless the CA is trusted by this profile (Windows) or
+    /// installed by the user (Android).
     /// </summary>
     public bool TlsInterception { get; set; }
+
+    /// <summary>
+    /// Android only: the applications whose HTTPS traffic is decrypted while
+    /// <see cref="TlsInterception"/> is on. Empty means nothing is decrypted, which keeps apps that
+    /// reject user-added certificates working normally.
+    /// </summary>
+    public List<string> DecryptPackages { get; set; } = new();
 }
 
 public sealed class SettingsStore

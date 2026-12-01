@@ -135,6 +135,13 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] Android opt-in HTTPS decryption for selected apps (unreleased) — the same local CA issues the
+      leaves; `SLE-ca.pem` is exported for the manual install Android 11+ requires, and TLS is
+      terminated only for the applications ticked in **Choose apps**, each through a loopback bridge so
+      TLS sees an ordinary stream. Every other app is relayed untouched, and a destination that fails
+      validation falls back to the plain relay with its host row intact. Proven with the `%TEMP%`
+      tunnel harness: 31 checks, including a selected app's full-path row, an unselected app left
+      alone, and the fallback path.
 - [x] Windows opt-in HTTPS decryption (unreleased) — **Decrypt HTTPS for full paths** generates a local
       CA, trusts it only in `CurrentUser\Root` after the Windows prompt, authenticates the destination
       before answering the client, and then records the full path, query string and headers of every

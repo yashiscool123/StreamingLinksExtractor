@@ -142,12 +142,43 @@ public sealed class SleVpnService : global::Android.Net.VpnService
         var output = new JavaOutputStreamAdapter(new Java.IO.FileOutputStream(_tun.FileDescriptor));
 
         _tunnel = new VpnTunnel(input, output, fd => Protect(fd), OnCaptured, Log, resolvers,
-            includeCredentials);
+            includeCredentials, BuildTlsOptions());
         _tunnel.Start();
 
         IsRunning = true;
         StateChanged?.Invoke();
         Log("capture started -> " + CurrentCsvPath);
+    }
+
+    /// <summary>
+    /// Decryption is armed only when it is switched on, the CA is really in the user's store and at
+    /// least one application was selected; anything less leaves the tunnel exactly as it was.
+    /// </summary>
+    private VpnTlsOptions? BuildTlsOptions()
+    {
+        var settings = Sle.App.Services.CaptureHub.Settings;
+
+        if (!settings.TlsInterception || settings.DecryptPackages.Count == 0) return null;
+
+        try
+        {
+            var issuer = AndroidCertificateAuthority.LoadOrCreate();
+
+            if (!AndroidCertificateAuthority.IsTrusted(issuer))
+            {
+                issuer.Dispose();
+                Log("decrypt off: the local CA is not installed");
+                return null;
+            }
+
+            return new VpnTlsOptions(issuer,
+                new HashSet<string>(settings.DecryptPackages, StringComparer.Ordinal));
+        }
+        catch (Exception ex)
+        {
+            Log("decrypt off: " + ex.Message);
+            return null;
+        }
     }
 
     private void StopCapture()
