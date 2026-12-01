@@ -8,7 +8,7 @@ timestamped CSV in the folder you choose.
 Start  →  play something in another app  →  Stop
 ```
 
-Current release: **[v1.0.2](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.2)**
+Current release: **[v1.0.3](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.3)**
 · Planned work: [`ToDos.md`](ToDos.md) · Known issues: [`KnownIssues.md`](KnownIssues.md)
 
 ## Install
@@ -16,17 +16,17 @@ Current release: **[v1.0.2](https://github.com/yashiscool123/StreamingLinksExtra
 Every release is universal — one Android APK for armv7/arm64/x64 and one Windows package for
 x64 + ARM64.
 
-**Android (phone or TV)** — sideload `SLE-1.0.2-android-universal.apk`:
+**Android (phone or TV)** — sideload `SLE-1.0.3-android-universal.apk`:
 
 ```bash
-adb install -r SLE-1.0.2-android-universal.apk
+adb install -r SLE-1.0.3-android-universal.apk
 ```
 
 Or copy the APK to the device and open it (allow "install unknown apps" for the file manager).
 Android 7.0 (API 24) or newer. The APK is currently signed with the Android debug key, so a future
 keystore-signed build needs an uninstall first.
 
-**Windows 10 1809 / 11** — unzip `SLE-1.0.2-windows-universal.zip` and run `Start SLE.cmd`. The
+**Windows 10 1809 / 11** — unzip `SLE-1.0.3-windows-universal.zip` and run `Start SLE.cmd`. The
 launcher picks the native ARM64 build when present and falls back to x64. Both builds are
 self-contained; no .NET or Windows App SDK install is required.
 
@@ -130,7 +130,7 @@ build-tools/platforms, and **JDK 21** (`Directory.Build.props` points at
 
 ```bash
 # universal release: one APK with every supported ABI + one Windows package for x64 and ARM64
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.0.2 -VersionCode 3
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.0.3 -VersionCode 4
 
 # day-to-day builds
 dotnet build src/Sle.App/Sle.App.csproj -f net11.0-android
