@@ -145,7 +145,8 @@ src/Sle.App/
   Platforms/Android/
     MainActivity.cs              leanback launcher category, VPN consent + folder results
     Capture/SleVpnService.cs     foreground VPN service, notification with Stop action, wake lock
-    Capture/VpnTunnel.cs         userspace IPv4/TCP/UDP relay + payload sniffing + flow table
+    Capture/VpnTunnel.cs         userspace IPv4/TCP/UDP relay (UDP kept as a live endpoint relay so
+                                 QUIC/calls/DNS keep working) + payload sniffing + flow table
     Capture/PacketUtil.cs        IPv4/TCP/UDP build with proper checksums
     Capture/AndroidAppResolver.cs uid -> package label cache
     Capture/AndroidFolderPicker.cs all-files access check, tree URI -> path
@@ -208,6 +209,11 @@ A change counts as done when the affected check was actually run and its output 
   restores them and reports it, a corporate proxy round-trips exactly, a proxy the user changed by
   hand since is not overwritten, a second Stop changes nothing, and an unreadable store throws
   nothing.
+- Android tunnel check: a throwaway harness in `%TEMP%` that compiles `VpnTunnel.cs`/`PacketUtil.cs`
+  with a stub app resolver and an in-memory TUN pair. It asserts that a datagram reaches a local UDP
+  origin and that every reply comes back into the tunnel (not just the first), that a query sent to
+  the fake resolver address reaches the configured resolver, and that a cleartext request is recorded
+  while the origin's close reaches the client as a FIN.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup

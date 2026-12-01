@@ -14,6 +14,9 @@ namespace Sle.App.Capture;
 /// cleartext HTTP request head in the flow is inspected, so a keep-alive connection that streams a
 /// manifest and then its segments yields each URL once, complete with path, query and port.
 ///
+/// UDP is relayed as well, through one protected socket per endpoint, so DNS, QUIC and voice
+/// traffic keeps flowing: switching capture on must not take the device offline.
+///
 /// Known limits, by design of TLS: HTTPS paths stay encrypted. For TLS flows the row records the
 /// server name (SNI) and the scheme, which is the streaming host the app contacted.
 /// </summary>
@@ -28,12 +31,16 @@ internal sealed class VpnTunnel
     private readonly CancellationTokenSource _cts = new();
 
     private readonly ConcurrentDictionary<long, TcpFlow> _flows = new();
+    private readonly ConcurrentDictionary<long, UdpFlow> _udpFlows = new();
     private readonly object _writeGate = new();
-    private readonly object _dnsGate = new();
-    private readonly HashSet<long> _dnsInFlight = new();
 
     /// <summary>Upper bound on concurrent intercepted TCP flows (memory guard on low-RAM TV boxes).</summary>
     private const int MaxFlows = 4096;
+
+    /// <summary>Upper bound on relayed UDP endpoints, and how long an idle one stays open.</summary>
+    private const int MaxUdpFlows = 512;
+
+    private static readonly TimeSpan UdpIdleTimeout = TimeSpan.FromSeconds(60);
 
     private readonly List<IPAddress> _resolvers = new();
     private readonly byte[] _buffer = new byte[65_536];
@@ -67,6 +74,8 @@ internal sealed class VpnTunnel
         _cts.Cancel();
         foreach (var flow in _flows.Values) flow.Close();
         _flows.Clear();
+        foreach (var flow in _udpFlows.Values) flow.Close();
+        _udpFlows.Clear();
     }
 
     private void ReadLoop()
@@ -192,43 +201,52 @@ internal sealed class VpnTunnel
         var payload = packet.Slice(headerLength + 8, length - 8).ToArray();
         var key = FlowKey(srcIp, srcPort, dstIp, dstPort);
 
-        lock (_dnsGate)
+        // Reuse the endpoint's relay so every reply the server sends is delivered, not just the
+        // first one: a fresh socket per datagram breaks QUIC and anything that answers more than
+        // once.
+        if (_udpFlows.TryGetValue(key, out var existing))
         {
-            if (!_dnsInFlight.Add(key)) return;
+            existing.Send(payload);
+            return;
         }
 
-        var target = new IPAddress(SelectResolver(dstIp, dstPort).GetAddressBytes());
-        _ = Task.Run(async () =>
+        if (_udpFlows.Count >= MaxUdpFlows && !EvictIdleUdp()) return;
+
+        UdpFlow flow;
+        try
         {
-            Socket? socket = null;
-            try
-            {
-                socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-                _protect(socket.Handle.ToInt32());
-                socket.ReceiveTimeout = 4000;
+            flow = new UdpFlow(this, key, srcIp, dstIp, srcPort, dstPort, SelectResolver(dstIp, dstPort));
+        }
+        catch (Exception ex)
+        {
+            _log("udp relay: " + ex.Message);
+            return;
+        }
 
-                await socket.SendToAsync(payload, SocketFlags.None, new IPEndPoint(target, dstPort));
+        if (!_udpFlows.TryAdd(key, flow))
+        {
+            flow.Close();
+            return;
+        }
 
-                var reply = new byte[4096];
-                var from = new IPEndPoint(IPAddress.Any, 0);
-                var received = await socket.ReceiveFromAsync(reply, SocketFlags.None, from);
-                if (received.ReceivedBytes > 0)
-                {
-                    var response = PacketUtil.BuildUdp(dstIp, srcIp, dstPort, srcPort,
-                        reply.AsSpan(0, received.ReceivedBytes));
-                    WriteTun(response);
-                }
-            }
-            catch (Exception)
-            {
-                // DNS timeouts are normal on dead networks; the app retries.
-            }
-            finally
-            {
-                socket?.Dispose();
-                lock (_dnsGate) _dnsInFlight.Remove(key);
-            }
-        });
+        flow.Send(payload);
+    }
+
+    /// <summary>Frees relays that have been idle past <see cref="UdpIdleTimeout"/>.</summary>
+    private bool EvictIdleUdp()
+    {
+        var cutoff = Environment.TickCount64 - (long)UdpIdleTimeout.TotalMilliseconds;
+        var freed = false;
+
+        foreach (var pair in _udpFlows)
+        {
+            if (pair.Value.LastActivity > cutoff) continue;
+            if (!_udpFlows.TryRemove(pair.Key, out var flow)) continue;
+            flow.Close();
+            freed = true;
+        }
+
+        return freed;
     }
 
     private IPAddress SelectResolver(uint dstIp, int dstPort)
@@ -373,10 +391,20 @@ internal sealed class VpnTunnel
                 }
                 catch (Exception)
                 {
+                    // The destination reset, or the tunnel is closing: pass the failure on instead
+                    // of leaving the app on a half-open connection until its own timeout.
+                    SendPacket(PacketUtil.FlagRst | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
+                    Close();
                     return;
                 }
 
-                if (read <= 0) return;
+                if (read <= 0)
+                {
+                    // A close-delimited response ends here, so the client has to see the FIN.
+                    SendPacket(PacketUtil.FlagFin | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
+                    Close();
+                    return;
+                }
 
                 SendPacket(PacketUtil.FlagPsh | PacketUtil.FlagAck, buffer.AsSpan(0, read));
             }
@@ -540,6 +568,130 @@ internal sealed class VpnTunnel
             _socket?.Dispose();
             _socket = null;
             _stream = null;
+        }
+    }
+
+    /// <summary>
+    /// One relayed datagram path: a client endpoint toward one destination. The payloads leave
+    /// through a real (protected) socket, so they do not loop back into this tunnel, and anything
+    /// the far side sends is written back into the tunnel for as long as the endpoint is in use.
+    /// </summary>
+    internal sealed class UdpFlow
+    {
+        private readonly VpnTunnel _owner;
+        private readonly long _key;
+        private readonly uint _clientIp;
+        private readonly uint _serverIp;
+        private readonly int _clientPort;
+        private readonly int _serverPort;
+        private readonly IPEndPoint _target;
+        private readonly Socket _socket;
+        private readonly CancellationTokenSource _idle;
+
+        private long _lastActivity = Environment.TickCount64;
+        private int _closed;
+
+        public UdpFlow(VpnTunnel owner, long key, uint clientIp, uint serverIp, int clientPort,
+            int serverPort, IPAddress target)
+        {
+            _owner = owner;
+            _key = key;
+            _clientIp = clientIp;
+            _serverIp = serverIp;
+            _clientPort = clientPort;
+            _serverPort = serverPort;
+            _target = new IPEndPoint(target, serverPort);
+
+            _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            _idle = CancellationTokenSource.CreateLinkedTokenSource(owner._cts.Token);
+            _idle.CancelAfter(UdpIdleTimeout);
+
+            // ReceiveFromAsync needs a bound socket, and binding up front keeps the source port
+            // stable for the whole endpoint instead of racing the first send.
+            _socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+
+            if (!_owner._protect(_socket.Handle.ToInt32()))
+            {
+                _socket.Dispose();
+                throw new InvalidOperationException("protect() failed for the UDP socket");
+            }
+
+            _ = Task.Run(ReceiveLoopAsync);
+        }
+
+        public long LastActivity => Interlocked.Read(ref _lastActivity);
+
+        public void Send(byte[] payload)
+        {
+            try
+            {
+                Interlocked.Exchange(ref _lastActivity, Environment.TickCount64);
+                _idle.CancelAfter(UdpIdleTimeout);
+                _socket.SendTo(payload, SocketFlags.None, _target);
+            }
+            catch (Exception)
+            {
+                Close();
+            }
+        }
+
+        private async Task ReceiveLoopAsync()
+        {
+            var buffer = new byte[4096];
+            var from = new IPEndPoint(IPAddress.Any, 0);
+
+            try
+            {
+                while (!_idle.IsCancellationRequested)
+                {
+                    SocketReceiveFromResult received;
+                    try
+                    {
+                        received = await _socket.ReceiveFromAsync(buffer, SocketFlags.None, from,
+                            _idle.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!_idle.IsCancellationRequested) _owner._log("udp receive: " + ex.Message);
+                        break;
+                    }
+
+                    if (received.ReceivedBytes <= 0) continue;
+
+                    Interlocked.Exchange(ref _lastActivity, Environment.TickCount64);
+                    _owner.WriteTun(PacketUtil.BuildUdp(_serverIp, _clientIp, _serverPort, _clientPort,
+                        buffer.AsSpan(0, received.ReceivedBytes)));
+                }
+            }
+            finally
+            {
+                Close();
+            }
+        }
+
+        public void Close()
+        {
+            if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+
+            _owner._udpFlows.TryRemove(_key, out _);
+
+            try
+            {
+                _idle.Cancel();
+            }
+            catch (Exception)
+            {
+                // ignored
+            }
+
+            try
+            {
+                _socket.Dispose();
+            }
+            catch (Exception)
+            {
+                // ignored
+            }
         }
     }
 }

@@ -80,6 +80,8 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
 - **Capture credentials** is off by default and can only be changed while capture is stopped, so a
   run's privacy setting is never ambiguous.
 - **Stop** finalises the CSV, shows its path, and restores the previous Windows proxy settings.
+- Capture never takes the device offline: on Android the tunnel relays TCP and UDP (DNS, QUIC, calls)
+  through protected sockets, and on Windows only the WinINET proxy setting changes.
 - Android TV: the app declares the leanback launcher category, needs no touchscreen, and every
   control is D-pad focusable.
 
@@ -88,8 +90,9 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
 **Android** — `VpnService` provides a TUN device. A small user-space IPv4/TCP/UDP stack terminates
 each flow locally, opens a `Protect()`ed socket to the real destination, forwards payload both ways,
 and reads the cleartext prefix of the connection (HTTP request line and headers, TLS ClientHello) to
-identify the URL. Every request head in a keep-alive stream is reported. Flow ownership comes from
-`ConnectivityManager.getConnectionOwnerUid` on API 29+.
+identify the URL. Every request head in a keep-alive stream is reported. UDP is relayed through one
+protected socket per endpoint, so DNS, QUIC and voice traffic keeps flowing even though it is not
+parsed. Flow ownership comes from `ConnectivityManager.getConnectionOwnerUid` on API 29+.
 
 **Windows** — an HTTP/HTTPS proxy bound to `127.0.0.1`. It handles `CONNECT` tunnels and plain
 requests, reads every request head on a reused connection (forwarding each request body so the next

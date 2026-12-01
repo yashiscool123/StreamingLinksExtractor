@@ -35,8 +35,9 @@ pins certificates, so it is deliberately not implemented (`AGENTS.md` §4, §15)
 ### KI-02 — QUIC/HTTP3 traffic is not captured
 **Status:** By design · **Area:** both engines
 
-UDP 443 is not relayed or inspected, so a player that negotiates HTTP/3 for a stream produces fewer
-rows than the same stream over plain or TLS-over-TCP HTTP. Android relays UDP only for DNS.
+UDP is relayed but never parsed, so a player that negotiates HTTP/3 for a stream produces fewer rows
+than the same stream over plain or TLS-over-TCP HTTP: an HTTP/3-only request yields no row at all,
+not even a host. Closing that gap would mean implementing QUIC and HPACK (`ToDos.md` research spikes).
 
 **Workaround:** none in-app. Some players can be forced back to TCP in their own settings.
 
@@ -139,6 +140,10 @@ green build as proof of behaviour (`AGENTS.md` §7).
   loopback socket against local origins; no third-party streaming app has been captured on this
   machine through the proxy.
 - **Windows ARM64:** see KI-11.
+- **The Android tunnel is verified off-device.** `VpnTunnel` is driven through a `%TEMP%` harness
+  against local UDP and TCP origins (relayed datagrams and their replies, resolver forwarding, a
+  recorded cleartext request, the origin's close arriving as a FIN). The `VpnService` wrapper, uid
+  attribution and the on-device CSV write path are still unexercised.
 
 ---
 
