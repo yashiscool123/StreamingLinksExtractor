@@ -9,6 +9,7 @@ public partial class MainPage : ContentPage
 {
     private readonly ObservableCollection<CaptureRecord> _rows = new();
     private bool _syncingCredentials;
+    private bool _hasHostOnlyRow;
 
     public MainPage()
     {
@@ -40,12 +41,14 @@ public partial class MainPage : ContentPage
         {
             _rows.Insert(0, record);
             while (_rows.Count > 1000) _rows.RemoveAt(_rows.Count - 1);
+            if (record.Scheme is "https") _hasHostOnlyRow = true;
             UpdateFooter();
         });
 
     private void OnCleared() => MainThread.BeginInvokeOnMainThread(() =>
     {
         _rows.Clear();
+        _hasHostOnlyRow = false;
         UpdateFooter();
     });
 
@@ -88,6 +91,9 @@ public partial class MainPage : ContentPage
         FooterLabel.Text = path is { Length: > 0 }
             ? $"{_rows.Count} URLs • {path}"
             : $"{_rows.Count} URLs";
+
+        // Never let a host-only row look like a truncated URL: say why as soon as one appears.
+        HostOnlyHintLabel.IsVisible = _hasHostOnlyRow;
     }
 
     private void OnCredentialsChanged(object? sender, CheckedChangedEventArgs e)

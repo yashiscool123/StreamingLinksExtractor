@@ -146,12 +146,16 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
 ## Honest limits
 
 - **HTTPS paths cannot be captured** by any app without root or a trusted MITM certificate. SLE
-  records the host, which is what identifies a stream's CDN. Plain HTTP is captured in full.
+  records the host, which is what identifies a stream's CDN. Plain HTTP is captured in full: path,
+  query string, port and percent-encoding byte for byte. As soon as one HTTPS row is captured the
+  window shows a hint that those rows are host-only, so a host-only URL is never mistaken for a
+  truncated one.
 - **QUIC/HTTP3** (UDP 443) is not captured on either platform.
 - Windows apps that ignore the system proxy (some games, custom network stacks) are not captured.
 - Android versions below 10 (API 29) cannot attribute traffic to an app; rows say `Unknown app`.
-- If SLE is force-killed while capturing on Windows, the system proxy may stay pointed at the
-  (now closed) local port; press Stop on the next run or clear it in Windows settings.
+- If SLE is force-killed while capturing on Windows, the system proxy stays pointed at the (now
+  closed) local port until the app is opened again; the next launch restores your previous proxy
+  settings itself and says so in the status line.
 - The Android capture path has only been exercised on hardware manually; the Windows ARM64 build is
   packaged but untested on an ARM64 machine.
 

@@ -29,6 +29,11 @@
                        TextColor="#9CC2D4"
                        VerticalTextAlignment="Center" />
             </HorizontalStackLayout>
+            <Label x:Name="HostOnlyHintLabel"
+                   Text="HTTPS rows show the server host only: TLS encrypts the path and query string, so they never reach the app."
+                   FontSize="12"
+                   TextColor="#7FA8BC"
+                   IsVisible="False" />
         </VerticalStackLayout>
 
         <HorizontalStackLayout Grid.Row="1" Spacing="12">

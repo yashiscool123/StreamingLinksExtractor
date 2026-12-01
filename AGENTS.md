@@ -214,6 +214,11 @@ A change counts as done when the affected check was actually run and its output 
   origin and that every reply comes back into the tunnel (not just the first), that a query sent to
   the fake resolver address reaches the configured resolver, and that a cleartext request is recorded
   while the origin's close reaches the client as a FIN.
+- Android URL-fidelity check: a throwaway harness in `%TEMP%` that drives `VpnTunnel` over an
+  in-memory TUN with the stub resolver and asserts the exact URL for a head delivered in one
+  segment, in 7-byte segments and one byte per segment, plus a non-default port, an absolute-form
+  target, pipelined requests, a 3 KB signed query, preserved percent-encoding, a chunked body
+  followed by another request, and the host-only TLS row.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
@@ -278,8 +283,8 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 ## 12. Known Limits & Failure Modes
 
 - HTTPS: host/SNI only, never the path, and no request headers exist for a TLS row — `headers`,
-  `user_agent` and `credentials` stay empty. Stated in the UI footer and here; do not quietly imply
-  more.
+  `  `user_agent` and `credentials` stay empty. The window shows a hint whenever a host-only row is
+  captured; do not quietly imply more.
 - QUIC/HTTP3 (UDP 443) is not captured.
 - Android below API 10 cannot attribute flows to apps (`Unknown app`).
 - Android: a second VPN (or the OS) can take the tunnel; capture stops with the system's revoke
