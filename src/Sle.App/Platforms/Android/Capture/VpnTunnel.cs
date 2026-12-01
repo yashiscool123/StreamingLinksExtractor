@@ -327,6 +327,9 @@ internal sealed class VpnTunnel
         private bool _tlsReported;
         private bool _closed;
 
+        /// <summary>Set once decryption owns the flow and the plain destination socket is gone.</summary>
+        private int _rawReleased;
+
         public string Application { get; set; } = "Unknown app";
         public string Package { get; set; } = "uid:unknown";
 
@@ -348,9 +351,11 @@ internal sealed class VpnTunnel
 
             _ = Task.Run(async () =>
             {
+                Socket? socket = null;
+
                 try
                 {
-                    var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
                     _socket = socket;
                     socket.NoDelay = true;
                     socket.ReceiveTimeout = 0;
@@ -361,22 +366,40 @@ internal sealed class VpnTunnel
                     var address = new IPAddress(BitConverter.GetBytes(_serverIp));
                     await socket.ConnectAsync(new IPEndPoint(address, _serverPort));
 
-                    _stream = new NetworkStream(socket, ownsSocket: false);
-                    _connected = true;
-
+                    NetworkStream stream;
                     byte[][] pending;
+
                     lock (_sendGate)
                     {
+                        // Decryption can take the flow while the connection is being made; the
+                        // bytes it is holding belong to the TLS bridge, not to this socket.
+                        if (Volatile.Read(ref _rawReleased) != 0 || _closed)
+                        {
+                            socket.Dispose();
+                            return;
+                        }
+
+                        stream = new NetworkStream(socket, ownsSocket: false);
+                        _stream = stream;
+                        _connected = true;
+
                         pending = _pending.ToArray();
                         _pending.Clear();
                     }
+
                     foreach (var block in pending)
-                        _stream.Write(block, 0, block.Length);
+                        stream.Write(block, 0, block.Length);
 
                     _ = Task.Run(ReadFromServerLoop);
                 }
                 catch (Exception)
                 {
+                    socket?.Dispose();
+
+                    // A socket the interceptor released is not a failure of this flow: the app is
+                    // already on the decrypted stream and must not see an RST for it.
+                    if (Volatile.Read(ref _rawReleased) != 0 || _closed) return;
+
                     SendPacket(PacketUtil.FlagRst | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
                     Close();
                 }
@@ -398,12 +421,18 @@ internal sealed class VpnTunnel
                 }
                 catch (Exception)
                 {
+                    // Released by the interceptor: this socket no longer carries the flow, so its
+                    // failure must not reach the application.
+                    if (Volatile.Read(ref _rawReleased) != 0) return;
+
                     // The destination reset, or the tunnel is closing: pass the failure on instead
                     // of leaving the app on a half-open connection until its own timeout.
                     SendPacket(PacketUtil.FlagRst | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
                     Close();
                     return;
                 }
+
+                if (Volatile.Read(ref _rawReleased) != 0) return;
 
                 if (read <= 0)
                 {
@@ -642,6 +671,35 @@ internal sealed class VpnTunnel
             while (_clientBytes.TryTake(out var queued)) ForwardRaw(queued);
         }
 
+        /// <summary>
+        /// Drops the plain destination socket once decryption owns the flow. It is connected but has
+        /// never carried a byte, and its read loop is still parked on it: a server that idle-times an
+        /// unused connection out (a paused player is exactly that case) would have that close turned
+        /// into a FIN for the application, tearing down the decrypted stream it is actually using.
+        /// </summary>
+        private void ReleaseRawSocket()
+        {
+            if (Interlocked.Exchange(ref _rawReleased, 1) != 0) return;
+
+            lock (_sendGate)
+            {
+                _connected = false;
+
+                try
+                {
+                    _socket?.Shutdown(SocketShutdown.Both);
+                }
+                catch (Exception)
+                {
+                    // Already gone.
+                }
+
+                _socket?.Dispose();
+                _socket = null;
+                _stream = null;
+            }
+        }
+
         private bool Enqueue(byte[] payload)
         {
             try
@@ -785,6 +843,12 @@ internal sealed class VpnTunnel
             }
 
             _clientTls = clientTls;
+
+            // Both legs are up, so the plain socket this flow started with is dead weight now. Close
+            // it before the destination can time it out on its own and take the decrypted stream
+            // down with a forwarded FIN.
+            ReleaseRawSocket();
+
             await PumpDecryptedAsync(clientTls, originTls, sni);
 
             try

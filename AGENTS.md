@@ -245,8 +245,10 @@ A change counts as done when the affected check was actually run and its output 
   trusts the CA explicitly.
 - Android HTTPS-interception check: the same `%TEMP%` tunnel harness drives a real TLS client and a
   real TLS origin through `VpnTunnel` and asserts a selected app's full-path row, that an unselected
-  app is relayed untouched, and that a destination failing validation falls back to the byte relay
-  with its host row intact.
+  app is relayed untouched, that a destination failing validation falls back to the byte relay with
+  its host row intact, and that the plain destination socket is closed the moment decryption commits —
+  an origin that idle-times that unused connection out (a paused player) must not take the decrypted
+  stream down with a forwarded FIN.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
