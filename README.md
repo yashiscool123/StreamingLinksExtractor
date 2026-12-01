@@ -9,7 +9,7 @@ Start  →  play something in another app  →  Stop
 ```
 
 Current release: **[v1.0.1](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.1)**
-· Planned work: [`ToDos.md`](ToDos.md)
+· Planned work: [`ToDos.md`](ToDos.md) · Known issues: [`KnownIssues.md`](KnownIssues.md)
 
 ## Install
 
@@ -107,6 +107,7 @@ src/Sle.App/      .NET MAUI 11 UI plus the two platform capture engines
 scripts/          build-release.ps1 — universal APK + Windows package, ABI/arch verification
 AGENTS.md         engineering contract, platform truths, verification discipline
 ToDos.md          roadmap and proposed enhancements
+KnownIssues.md    known limits, failure modes and unverified paths, with status
 LICENSE           MIT license
 ```
 
@@ -149,6 +150,9 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
   (now closed) local port; press Stop on the next run or clear it in Windows settings.
 - The Android capture path has only been exercised on hardware manually; the Windows ARM64 build is
   packaged but untested on an ARM64 machine.
+
+Each of these, plus the open defects and unverified paths, is tracked with its status in
+[`KnownIssues.md`](KnownIssues.md).
 
 See `AGENTS.md` for the full engineering contract, platform truths and verification steps, and
 `ToDos.md` for the planned work.

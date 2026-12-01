@@ -1,0 +1,169 @@
+# Known issues — Streaming Link Extractor
+
+`AGENTS.md` §18 asks for errors to be logged here and §20 keeps this file in the release set. It
+holds what is **known to be broken, unproven, or deliberately not delivered**, seeded from the
+limits already stated in `AGENTS.md` (§3 platform truths, §4 compatibility, §12 known limits),
+`README.md` and the capture gaps recorded in `ToDos.md`.
+
+Rules for this file:
+
+- One entry per issue with a stable `KI-nn` id. A new symptom gets a new id; never renumber.
+- Every entry says the status, who is affected, and what the user can do about it today.
+- Product boundaries that cannot change without root, a device certificate or administrator rights
+  are marked **By design** and stay out of the fix backlog.
+- When something is fixed, it moves to [Resolved](#resolved) with the version — or the commit, while
+  unreleased — that shipped the fix, and the matching `ToDos.md` entry is updated in the same commit.
+- Never record a captured URL, token or credential value here.
+
+**Status legend** — **Open**: a defect with a known fix path · **By design**: a product or platform
+boundary · **Unverified**: implemented and compiled, but never exercised on that target.
+
+---
+
+## Capture coverage
+
+### KI-01 — HTTPS request paths and headers are not captured
+**Status:** By design · **Area:** both engines
+
+TLS rows carry the contacted host only (`https://host/`); `headers`, `user_agent`, `referer`,
+`accept`, `content_type`, `range` and `credentials` stay empty for them. The host is what identifies
+a stream's CDN, but the path, segment name and query string of an HTTPS request are invisible.
+
+A transparent MITM would need a trusted CA installed on the device and would break every app that
+pins certificates, so it is deliberately not implemented (`AGENTS.md` §4, §15).
+
+### KI-02 — QUIC/HTTP3 traffic is not captured
+**Status:** By design · **Area:** both engines
+
+UDP 443 is not relayed or inspected, so a player that negotiates HTTP/3 for a stream produces fewer
+rows than the same stream over plain or TLS-over-TCP HTTP. Android relays UDP only for DNS.
+
+**Workaround:** none in-app. Some players can be forced back to TCP in their own settings.
+
+### KI-03 — Windows apps that ignore the system proxy are invisible
+**Status:** By design · **Area:** Windows
+
+Capture happens at the per-user WinINET proxy, so an application with its own network stack — some
+games, some launchers, apps that dial sockets directly — produces no row at all and no error. There
+is no way to widen this without a driver or administrator rights.
+
+### KI-04 — Windows service traffic (WinHTTP/HTTP.sys) is not captured
+**Status:** By design · **Area:** Windows
+
+Background services, installers and update agents that use WinHTTP/HTTP.sys instead of the per-user
+WinINET proxy never reach the capture port. Reaching them would need administrator rights and a
+WFP/ETW design, which conflicts with the "no driver, no admin" promise.
+
+### KI-05 — Android below 10 cannot attribute a row to an app
+**Status:** By design · **Area:** Android
+
+`ConnectivityManager.getConnectionOwnerUid` exists from API 29 only, and there is no substitute for
+VPN traffic. On Android 9 and older every row reads `Unknown app` rather than an invented name.
+
+---
+
+## Android
+
+### KI-06 — A second VPN ends capture without retrying
+**Status:** By design · **Area:** Android
+
+If another VPN app (or the OS) takes the tunnel slot, `VpnService` is revoked, capture stops with the
+system callback and the app says so. It does not retry in a loop; press Start again once the other
+VPN is gone.
+
+### KI-07 — Out-of-order TCP segments are re-acknowledged, not reassembled
+**Status:** By design · **Area:** Android
+
+The user-space stack assumes in-order delivery per flow. Loopback and Wi-Fi traffic arrives in order
+in practice, but a flow that genuinely reorders can have its request head split across segments and
+missed, so that one URL does not appear.
+
+### KI-08 — A chunked upload can hide the next request on Android
+**Status:** Open · **Area:** Android · tracked as `ToDos.md` item 15
+
+`HttpRequestScanner` skips request bodies by `Content-Length` only. A `Transfer-Encoding: chunked`
+request body is treated as stream content, which can desynchronise the scanner and hide the next
+request head on that connection. The Windows proxy engine already frames both, so this is an
+Android-only gap.
+
+**Workaround:** none. Capture on Android is unaffected for GET-only streaming traffic, which is the
+normal case.
+
+### KI-09 — Flows that never send FIN/RST keep their flow-table entry
+**Status:** Open · **Area:** Android · tracked as `ToDos.md` item 15
+
+`VpnTunnel` removes an entry on FIN/RST only; a connection that disappears without closing (radio
+loss, app killed, flow timing out silently) keeps its slot for the rest of the run. When the table
+is full (`MaxFlows` = 4096) a new `SYN` is not tracked at all and goes unanswered, so the new
+connection stalls instead of being captured. Memory stays bounded, but the stale entries come out of
+the capture budget on a long run.
+
+---
+
+## Windows
+
+### KI-10 — A force-killed capture leaves the system proxy pointed at a dead port
+**Status:** Open · **Area:** Windows · tracked as `ToDos.md` item 2
+
+Stop restores the previous `ProxyEnable`/`ProxyServer`/`ProxyOverride` values, but killing the
+process while it is capturing leaves your WinINET proxy set to `127.0.0.1:<port>` with nothing
+listening. Browsers and WinINET apps then fail to load pages until the proxy is cleared.
+
+**Workaround:** start SLE and press Stop (the normal restore path runs), or turn the proxy off in
+Windows *Settings → Network & internet → Proxy*. There is no automatic recovery on launch yet.
+
+### KI-11 — Windows ARM64 build is packaged but never executed
+**Status:** Unverified · **Area:** Windows packaging
+
+`SLE-<v>-windows-universal.zip` contains both `windows-x64` and `windows-arm64`, and the release
+script proves both publish. Only the x64 build has been launched here (window title
+`Streaming Link Extractor`); ARM64 has been compiled, never run on ARM64 hardware.
+
+---
+
+## Packaging and distribution
+
+### KI-12 — Release APKs are signed with the Android debug key
+**Status:** By design (until a keystore is configured) · **Area:** distribution
+
+The universal APK installs fine, but a future keystore-signed release cannot upgrade it in place: it
+needs an uninstall/reinstall, which discards app settings. Stated in every release note.
+
+### KI-13 — 32-bit x86 Android cannot be built on .NET 11
+**Status:** By design · **Area:** packaging
+
+`NETSDK1242` rejects the Mono runtime on .NET 11 and no `Microsoft.Android.Runtime.CoreCLR.*.android-x86`
+pack exists, so the universal APK ships `armeabi-v7a`, `arm64-v8a` and `x86_64` only. Supporting x86
+again means moving the target to `net10.0-android` with Mono; the APK is not "every ABI" without it.
+
+---
+
+## Verification status
+
+These are not defects, but they are the parts of the product nobody has proven here. Do not read a
+green build as proof of behaviour (`AGENTS.md` §7).
+
+- **Android runtime is unverified in this workspace.** No device or emulator is attached: the VPN
+  relay, uid attribution and CSV write path have been compiled and reviewed, never exercised here.
+- **Windows capture is verified by harness, not by a real player.** The engine is driven over a raw
+  loopback socket against local origins; no third-party streaming app has been captured on this
+  machine through the proxy.
+- **Windows ARM64:** see KI-11.
+
+---
+
+## Resolved
+
+- **Windows captured only the first request per proxy connection** (former `ToDos.md` item 1) —
+  fixed in commit `b55993d`: every request head on a keep-alive client connection is parsed and
+  emitted, request bodies are forwarded by `Content-Length`/chunked framing, and an upstream
+  connection is reopened when a request targets another origin. Unreleased at the time of writing.
+
+---
+
+## Reporting a new issue
+
+Add an entry above with the next free `KI-nn`, then keep the rest of the documentation honest:
+`ToDos.md` gets the fix if one is planned, and `README.md` gets the user-facing consequence if the
+limit changes. Include the app version, the engine (`windows-proxy` or `android-vpn`), the OS build,
+and what you did — never a captured URL, token or credential value.
