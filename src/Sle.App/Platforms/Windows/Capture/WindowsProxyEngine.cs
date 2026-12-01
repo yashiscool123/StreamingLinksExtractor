@@ -151,7 +151,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
 
                     var relayToken = CancellationTokenSource.CreateLinkedTokenSource(token);
                     var downstream = RelayAsync(connection.GetStream(), stream, relayToken.Token,
-                        sniffSni: false, request.HostName, owner);
+                        sniffSni: false, request.HostName, request.Port, owner);
                     link = new UpstreamLink(connection, relayToken, downstream, request.HostName, request.Port);
                 }
 
@@ -188,12 +188,12 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         var upstreamStream = upstream.GetStream();
         await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection established\r\n\r\n"), token);
 
-        var connectAuthority = connectPort == 443 ? connectHost : $"{connectHost}:{connectPort}";
+        var connectAuthority = PayloadInspector.BuildAuthority(connectHost, connectPort, 443);
         Emit("https", connectHost, "CONNECT", PayloadInspector.BuildUrl("https", connectAuthority, "/"), owner);
 
         await Task.WhenAll(
-            RelayAsync(stream, upstreamStream, token, sniffSni: true, connectHost, owner),
-            RelayAsync(upstreamStream, stream, token, sniffSni: false, connectHost, owner));
+            RelayAsync(stream, upstreamStream, token, sniffSni: true, connectHost, connectPort, owner),
+            RelayAsync(upstreamStream, stream, token, sniffSni: false, connectHost, connectPort, owner));
     }
 
     /// <summary>
@@ -394,7 +394,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
     }
 
     private async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationToken token,
-        bool sniffSni, string connectHost, (string App, string ProcessName) owner)
+        bool sniffSni, string connectHost, int connectPort, (string App, string ProcessName) owner)
     {
         var buffer = new byte[BufferSize];
         var sniffed = false;
@@ -412,7 +412,8 @@ public sealed class WindowsProxyEngine : ICaptureEngine
                     if (PayloadInspector.TryParseTlsServerName(buffer.AsSpan(0, read), out var sni) &&
                         !string.Equals(sni, connectHost, StringComparison.OrdinalIgnoreCase))
                     {
-                        Emit("https", sni, "CONNECT", PayloadInspector.BuildUrl("https", sni, "/"), owner);
+                        Emit("https", sni, "CONNECT", PayloadInspector.BuildUrl("https",
+                            PayloadInspector.BuildAuthority(sni, connectPort, 443), "/"), owner);
                     }
                 }
 

@@ -80,6 +80,10 @@ public static class PayloadInspector
             : scheme + "://" + authority + "/" + pathAndQuery;
     }
 
+    /// <summary>host:port when the port is not the scheme's default, otherwise the bare host.</summary>
+    public static string BuildAuthority(string host, int port, int defaultPort) =>
+        port == defaultPort ? host : host + ":" + port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>Extracts scheme, authority and raw path/query from an absolute request target.</summary>
     public static bool TrySplitAbsoluteTarget(string target, out string scheme, out string authority,
         out string pathAndQuery)

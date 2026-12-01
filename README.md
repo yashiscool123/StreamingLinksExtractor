@@ -146,7 +146,7 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
 ## Honest limits
 
 - **HTTPS paths cannot be captured** by any app without root or a trusted MITM certificate. SLE
-  records the host, which is what identifies a stream's CDN. Plain HTTP is captured in full: path,
+  records the host and port, which is what identifies a stream's CDN. Plain HTTP is captured in full: path,
   query string, port and percent-encoding byte for byte. As soon as one HTTPS row is captured the
   window shows a hint that those rows are host-only, so a host-only URL is never mistaken for a
   truncated one.

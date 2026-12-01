@@ -25,7 +25,8 @@ boundary · **Unverified**: implemented and compiled, but never exercised on tha
 ### KI-01 — HTTPS request paths and headers are not captured
 **Status:** By design · **Area:** both engines
 
-TLS rows carry the contacted host only (`https://host/`); `headers`, `user_agent`, `referer`,
+TLS rows carry the contacted host and port only (`https://host/`, or `https://host:8443/` when the
+connection does not use 443); `headers`, `user_agent`, `referer`,
 `accept`, `content_type`, `range` and `credentials` stay empty for them. The host is what identifies
 a stream's CDN, but the path, segment name and query string of an HTTPS request are invisible.
 

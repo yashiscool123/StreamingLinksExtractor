@@ -282,7 +282,7 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 
 ## 12. Known Limits & Failure Modes
 
-- HTTPS: host/SNI only, never the path, and no request headers exist for a TLS row — `headers`,
+- HTTPS: host/SNI and port only, never the path, and no request headers exist for a TLS row — `headers`,
   `  `user_agent` and `credentials` stay empty. The window shows a hint whenever a host-only row is
   captured; do not quietly imply more.
 - QUIC/HTTP3 (UDP 443) is not captured.

@@ -30,7 +30,7 @@
                        VerticalTextAlignment="Center" />
             </HorizontalStackLayout>
             <Label x:Name="HostOnlyHintLabel"
-                   Text="HTTPS rows show the server host only: TLS encrypts the path and query string, so they never reach the app."
+                   Text="HTTPS rows show the server host and port only: TLS encrypts the path and query string, so they never reach the app."
                    FontSize="12"
                    TextColor="#7FA8BC"
                    IsVisible="False" />

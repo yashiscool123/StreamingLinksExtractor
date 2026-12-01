@@ -525,7 +525,10 @@ internal sealed class VpnTunnel
             _owner.Emit(record);
         }
 
-        /// <summary>TLS exposes only the server name; no request headers exist for this row.</summary>
+        /// <summary>
+        /// TLS exposes the server name and the port, never the path or the query string, so this row
+        /// carries no request headers at all.
+        /// </summary>
         private void EmitTls(string serverName)
         {
             _owner.Emit(new CaptureRecord
@@ -537,7 +540,8 @@ internal sealed class VpnTunnel
                 Host = serverName,
                 Scheme = "https",
                 Method = "GET",
-                Url = PayloadInspector.BuildUrl("https", serverName, "/"),
+                Url = PayloadInspector.BuildUrl("https",
+                    PayloadInspector.BuildAuthority(serverName, _serverPort, 443), "/"),
                 Engine = "android-vpn"
             });
         }
