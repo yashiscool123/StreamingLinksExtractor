@@ -317,6 +317,11 @@ internal sealed class VpnTunnel
         private readonly List<byte[]> _pending = new();
         private readonly HttpRequestScanner _scanner = new();
         private readonly List<HttpRequestInfo> _requests = new();
+        private readonly ResponseUrlScanner _responseScanner = new();
+        private readonly List<ResponseUrlScanner.InferredUrl> _inferred = new();
+        private string _requestHost = string.Empty;
+        private bool _httpConfirmed;
+
         private readonly byte[] _clientHello = new byte[8192];
         private int _clientHelloLength;
 
@@ -455,6 +460,8 @@ internal sealed class VpnTunnel
 
                     SendPacket(PacketUtil.FlagPsh | PacketUtil.FlagAck, buffer.AsSpan(0, read));
                 }
+
+                if (read > 0) SniffResponse(buffer.AsSpan(0, read));
             }
         }
 
@@ -506,10 +513,55 @@ internal sealed class VpnTunnel
 
             _scanner.Feed(payload, _requests);
             foreach (var request in _requests)
+            {
                 EmitRequest(request);
+                RememberRequest(request);
+            }
+
             _requests.Clear();
 
             if (_scanner.IsTls && !_tlsReported) SniffTlsHandshake(payload);
+        }
+
+        /// <summary>
+        /// Keeps what the reply half needs: the origin this flow speaks to, and the URLs that already
+        /// became request rows so a redirect or a portal reply does not report them a second time.
+        /// </summary>
+        private void RememberRequest(HttpRequestInfo request)
+        {
+            _httpConfirmed = true;
+            _requestHost = request.Host;
+            _responseScanner.MarkRequested(request.Target);
+        }
+
+        /// <summary>
+        /// The reply half of the flow: a redirect target, or the channel URL inside a portal's
+        /// <c>create_link</c> reply, is recorded even when the application never asks for it. A player
+        /// that hands the URL to another program, or fails before it opens the stream, would otherwise
+        /// leave the click invisible.
+        /// </summary>
+        private void SniffResponse(ReadOnlySpan<byte> payload)
+        {
+            if (!_httpConfirmed) return;
+
+            _inferred.Clear();
+            _responseScanner.Feed(payload, _requestHost, _serverPort, _inferred);
+
+            foreach (var url in _inferred)
+            {
+                _owner.Emit(new CaptureRecord
+                {
+                    TimestampUtc = DateTimeOffset.UtcNow,
+                    LastSeenUtc = DateTimeOffset.UtcNow,
+                    Application = Application,
+                    ProcessId = Package,
+                    Host = url.Host,
+                    Scheme = url.Scheme,
+                    Method = "GET",
+                    Url = url.Url,
+                    Engine = "android-vpn"
+                });
+            }
         }
 
         /// <summary>

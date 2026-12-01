@@ -23,6 +23,9 @@ One repo, one solution, one UI — two native capture engines:
 - Capture links in full whenever the bytes are readable: scheme, host, non-default port, path and
   the exact query string, byte for byte. Every request in a flow counts — a keep-alive connection
   that streams a manifest and then its segments must yield each of those URLs, not just the first.
+- Record a link a server hands the application when the application never asks for it: the target of
+  a redirect `Location` that leaves the origin, and a channel URL inside a small JSON reply (a
+  Stalker portal's `create_link`). Such a row has no request headers, because no request was made.
 - Record the request headers the application actually sent: user agent, referer, accept, content
   type and range in their own columns, and the whole header list in `headers`. Credentials are
   opt-in; only write them when the user enabled credential capture.
@@ -218,6 +221,8 @@ A change counts as done when the affected check was actually run and its output 
   does not dedupe), that a request for a second origin is captured and reaches that origin, that a
   `Content-Length` body and a chunked body arrive intact with the stream still in sync afterwards,
   plus the captured absolute URL with query, the host column and a non-`Unknown app` attribution.
+  It also drives an IPTV channel click: the `create_link` URL with its `cmd` kept byte for byte, the
+  stream row it resolves to with its `Range`, and the redirect target that the player never asks for.
   The registry switch is excluded from the harness on purpose: a test must not leave the machine's
   proxy pointed at a dead port.
 - Windows proxy-recovery check: a throwaway harness in `%TEMP%` that compiles `SystemProxyConfig.cs`
@@ -250,6 +255,13 @@ A change counts as done when the affected check was actually run and its output 
   an origin that idle-times that unused connection out (a paused player) must not take the decrypted
   stream down with a forwarded FIN. The released socket's read loop exits immediately and any byte
   still in flight on it is dropped, never buffered or forwarded into the stream the app is reading.
+- Android IPTV click-path check: the same `%TEMP%` tunnel harness plays an SFVIPPlayer-style Stalker
+  client against a local portal and asserts that every URL on the click path becomes its own row —
+  the portal handshake, profile, genre and channel-list calls, the `create_link` that carries the
+  channel in `cmd`, and the channel's own stream request with its `Range` — byte for byte, with the
+  playlist's `:80` kept in the URL column. It also asserts that a redirect target on another origin
+  and a `create_link` JSON reply are recorded when the player never asks for them, and that a
+  same-origin redirect adds no duplicate row.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
@@ -328,6 +340,10 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 - HTTPS with decryption on: paths are recorded, but a pinned application rejects the local CA and its
   stream fails until the option is switched off (Windows) or that app is unticked (Android, KI-14).
 - QUIC/HTTP3 (UDP 443) is not captured.
+- A link the server hands over (a cross-origin redirect target, or a portal's `create_link` reply) is a
+  row with no request headers: the application may never have used it, and if it did, the request it
+  made is a second row of its own. Same-origin redirects are left to that request row. This reads
+  cleartext replies only; a decrypted HTTPS reply is not scanned for handed-over links.
 - Android below API 10 cannot attribute flows to apps (`Unknown app`).
 - Android: a second VPN (or the OS) can take the tunnel; capture stops with the system's revoke
   callback and says so. It does not retry in a loop.

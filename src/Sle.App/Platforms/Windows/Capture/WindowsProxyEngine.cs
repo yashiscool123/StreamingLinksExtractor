@@ -141,6 +141,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
     {
         using var _ = client;
         UpstreamLink? link = null;
+        ResponseUrlScanner? linkReplies = null;
         try
         {
             client.NoDelay = true;
@@ -178,14 +179,21 @@ public sealed class WindowsProxyEngine : ICaptureEngine
                     connection.NoDelay = true;
 
                     var relayToken = CancellationTokenSource.CreateLinkedTokenSource(token);
+
+                    // One reply scanner per upstream connection: it reads the replies the client's
+                    // requests get back, so a redirect target or a portal's create_link URL is
+                    // recorded even when the application never asks for it.
+                    var replies = new ResponseUrlScanner();
                     var downstream = RelayAsync(connection.GetStream(), stream, relayToken.Token,
-                        sniffSni: false, request.HostName, request.Port, owner);
+                        sniffSni: false, request.HostName, request.Port, owner, replies);
                     link = new UpstreamLink(connection, relayToken, downstream, request.HostName, request.Port);
+                    linkReplies = replies;
                 }
 
                 var upstreamStream = link.Stream;
                 await upstreamStream.WriteAsync(Encoding.Latin1.GetBytes(request.Head), token);
                 Emit(request.Scheme, request.HostName, request.Method, request.Url, owner, request.Headers);
+                linkReplies?.MarkRequested(request.Url);
                 await ForwardBodyAsync(stream, upstreamStream, request, token);
 
                 // No idle timeout here: a kept-alive connection may legitimately wait for its next
@@ -432,10 +440,12 @@ public sealed class WindowsProxyEngine : ICaptureEngine
     }
 
     private async Task RelayAsync(NetworkStream from, NetworkStream to, CancellationToken token,
-        bool sniffSni, string connectHost, int connectPort, (string App, string ProcessName) owner)
+        bool sniffSni, string connectHost, int connectPort, (string App, string ProcessName) owner,
+        ResponseUrlScanner? responses = null)
     {
         var buffer = new byte[BufferSize];
         var sniffed = false;
+        var inferred = responses is null ? null : new List<ResponseUrlScanner.InferredUrl>();
 
         try
         {
@@ -453,6 +463,15 @@ public sealed class WindowsProxyEngine : ICaptureEngine
                         Emit("https", sni, "CONNECT", PayloadInspector.BuildUrl("https",
                             PayloadInspector.BuildAuthority(sni, connectPort, 443), "/"), owner);
                     }
+                }
+
+                if (responses is not null && inferred is not null)
+                {
+                    inferred.Clear();
+                    responses.Feed(buffer.AsSpan(0, read), connectHost, connectPort, inferred);
+
+                    foreach (var url in inferred)
+                        Emit(url.Scheme, url.Host, "GET", url.Url, owner);
                 }
 
                 await to.WriteAsync(buffer.AsMemory(0, read), token);
