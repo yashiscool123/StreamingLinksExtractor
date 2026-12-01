@@ -26,12 +26,27 @@ boundary · **Unverified**: implemented and compiled, but never exercised on tha
 **Status:** By design · **Area:** both engines
 
 TLS rows carry the contacted host and port only (`https://host/`, or `https://host:8443/` when the
-connection does not use 443); `headers`, `user_agent`, `referer`,
-`accept`, `content_type`, `range` and `credentials` stay empty for them. The host is what identifies
-a stream's CDN, but the path, segment name and query string of an HTTPS request are invisible.
+connection does not use 443); `headers`, `user_agent`, `referer`, `accept`, `content_type`, `range`
+and `credentials` stay empty for them. The host is what identifies a stream's CDN, but the path,
+segment name and query string of an HTTPS request are invisible.
 
-A transparent MITM would need a trusted CA installed on the device and would break every app that
-pins certificates, so it is deliberately not implemented (`AGENTS.md` §4, §15).
+A transparent MITM would need a trusted CA on the device and would break every app that pins
+certificates, so it is deliberately not implemented (`AGENTS.md` §4, §15).
+
+**Why a CA generated and installed by the app cannot fix it** (checked against the platform docs,
+2026-12):
+
+- Since Android 11 an app cannot even ask: `KeyChain.createInstallIntent()` refuses CA certificates
+  ("CA certificates can put your privacy at risk and must be installed in Settings"), so the user has
+  to install it by hand in *Settings → Security → Encryption & credentials*.
+- Installing one silently is reserved for a device or profile owner through
+  `DevicePolicyManager.installCaCert`; a normal app cannot do it, and registering as a device admin
+  is not enough.
+- Since Android 7 (API 24) apps do not trust user-added CAs unless they opt in with a
+  `networkSecurityConfig`; a CA trusted system-wide needs root.
+
+So a generated CA would not be trusted by the applications being captured, and terminating their TLS
+would turn working streams into certificate errors: capture would get worse, not better.
 
 ### KI-02 — QUIC/HTTP3 traffic is not captured
 **Status:** By design · **Area:** both engines

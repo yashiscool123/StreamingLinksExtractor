@@ -146,10 +146,12 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
 ## Honest limits
 
 - **HTTPS paths cannot be captured** by any app without root or a trusted MITM certificate. SLE
-  records the host and port, which is what identifies a stream's CDN. Plain HTTP is captured in full: path,
-  query string, port and percent-encoding byte for byte. As soon as one HTTPS row is captured the
-  window shows a hint that those rows are host-only, so a host-only URL is never mistaken for a
-  truncated one.
+  records the host and port, which is what identifies a stream's CDN. Android 11+ stops an app from
+  even prompting for a CA install, apps since Android 7 ignore user-added CAs, and a system CA needs
+  root, so this cannot be automated from inside the app. Plain HTTP is captured in full: path, query
+  string, port and percent-encoding byte for byte. As soon as one HTTPS row is captured the window
+  shows a hint that those rows carry the host and port only, so such a row is never mistaken for a
+  truncated URL.
 - **QUIC/HTTP3** (UDP 443) is not captured on either platform.
 - Windows apps that ignore the system proxy (some games, custom network stacks) are not captured.
 - Android versions below 10 (API 29) cannot attribute traffic to an app; rows say `Unknown app`.
