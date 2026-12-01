@@ -76,6 +76,8 @@ public partial class MainPage : ContentPage
         CredentialsCheck.IsEnabled = !running;
         DecryptCheck.IsChecked = CaptureHub.Settings.TlsInterception;
         DecryptCheck.IsEnabled = !running;
+        DiagnosticCheck.IsChecked = CaptureHub.Settings.DiagnosticLog;
+        DiagnosticCheck.IsEnabled = !running;
 #if ANDROID
         // Android decrypts only for the apps the user picked, and only through a CA they installed.
         var chosen = CaptureHub.Settings.DecryptPackages.Count;
@@ -111,6 +113,12 @@ public partial class MainPage : ContentPage
     {
         if (_syncingCredentials) return;
         CaptureHub.SetCaptureCredentials(e.Value);
+    }
+
+    private void OnDiagnosticChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        if (_syncingCredentials) return;
+        CaptureHub.SetDiagnosticLog(e.Value);
     }
 
     private async void OnDecryptChanged(object? sender, CheckedChangedEventArgs e)

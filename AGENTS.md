@@ -58,6 +58,10 @@ One repo, one solution, one UI — two native capture engines:
   stream that requests the same segment 200 times writes 200 rows, each with its own timestamp and
   headers. The in-memory list (`CaptureStore`) still collapses repeats per (application, URL) and
   counts them; the `hits` column stays in place and a row written by the CSV writer carries `1`.
+- **Diagnostic log** (opt-in, default off) writes every request head an engine read — including a
+  head the sniffer discards as unparsable — verbatim to `SLE_yyyyMMdd_HHmmss.requests.log` beside the
+  CSV. It is a second file, it starts and stops with the capture that owns it, and it is never on
+  unless the user switched it on.
 - **Decrypt HTTPS for full paths** (opt-in, default off, Windows and Android) is the only way an
   HTTPS row can carry a path. Both platforms issue leaves from the same locally generated CA
   (`Sle.Core/Tls/CertificateIssuer.cs`); Windows trusts it in the current user's root store after its
@@ -262,6 +266,10 @@ A change counts as done when the affected check was actually run and its output 
   playlist's `:80` kept in the URL column. It also asserts that a redirect target on another origin
   and a `create_link` JSON reply are recorded when the player never asks for them, and that a
   same-origin redirect adds no duplicate row.
+- Diagnostic-log check: the `%TEMP%` harnesses enable the log, drive one parsable request and one
+  head the sniffer rejects, and assert both appear verbatim in `SLE_*.requests.log` beside the CSV
+  while only the parsable one becomes a row, that no file is written while the option is off, and
+  that stopping the capture closes it.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
@@ -321,6 +329,9 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 - Credentials are opt-in (`Capture credentials`, default off). Without it the `credentials` column is
   empty and authorization/cookie header values are recorded as `<redacted>`; never make that default
   on, and never lower the redaction to "help" a capture.
+- The diagnostic log is raw by design: it holds authorization headers, cookies and tokens even when
+  **Capture credentials** is off. Keep it opt-in, never enable or ship it enabled, never upload it,
+  and never paste its contents into chat or a release note.
 - TLS interception is opt-in, default off, and gated the same way on both platforms. When it is on:
   the CA is generated locally; Windows trusts it only in `CurrentUser\Root` after its prompt and
   removes it when the option is switched off, and Android never installs anything itself — the user

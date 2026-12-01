@@ -52,6 +52,15 @@
                         Padding="12,6"
                         CornerRadius="6" />
             </HorizontalStackLayout>
+            <HorizontalStackLayout Spacing="8" Margin="-6,0,0,0">
+                <CheckBox x:Name="DiagnosticCheck"
+                          CheckedChanged="OnDiagnosticChanged"
+                          Color="#1F7A4D" />
+                <Label Text="Write a diagnostic log of every request head beside the CSV"
+                       FontSize="13"
+                       TextColor="#9CC2D4"
+                       VerticalTextAlignment="Center" />
+            </HorizontalStackLayout>
             <Label x:Name="HostOnlyHintLabel"
                    Text="HTTPS rows show the server host and port only: TLS encrypts the path and query string, so they never reach the app."
                    FontSize="12"

@@ -41,6 +41,13 @@ public sealed class AppSettings
     /// reject user-added certificates working normally.
     /// </summary>
     public List<string> DecryptPackages { get; set; } = new();
+
+    /// <summary>
+    /// Opt-in, off by default: write every request head the engines read, verbatim, to a
+    /// <c>.requests.log</c> beside the CSV. A head can contain credentials, so this is only ever on
+    /// because the user asked for it.
+    /// </summary>
+    public bool DiagnosticLog { get; set; }
 }
 
 public sealed class SettingsStore

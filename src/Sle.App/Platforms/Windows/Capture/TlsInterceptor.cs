@@ -4,6 +4,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Sle.Core.Inspectors;
+using Sle.Core.Storage;
 
 namespace Sle.App.Capture;
 
@@ -34,7 +35,7 @@ internal sealed class TlsInterceptor : IDisposable
     /// </summary>
     public async Task<bool> HandleAsync(NetworkStream client, string host, int port,
         string fallbackAuthority, Action<string, string, string, RequestHeaders?> emit,
-        CancellationToken token)
+        CancellationToken token, Action<byte[]>? headLog = null)
     {
         var origin = new TcpClient();
 
@@ -114,7 +115,7 @@ internal sealed class TlsInterceptor : IDisposable
 
         try
         {
-            await PumpAsync(clientTls, originTls, sniHost, fallbackAuthority, emit, token);
+            await PumpAsync(clientTls, originTls, sniHost, fallbackAuthority, emit, token, headLog);
         }
         finally
         {
@@ -128,9 +129,9 @@ internal sealed class TlsInterceptor : IDisposable
 
     private static async Task PumpAsync(SslStream clientTls, SslStream originTls, string sniHost,
         string fallbackAuthority, Action<string, string, string, RequestHeaders?> emit,
-        CancellationToken token)
+        CancellationToken token, Action<byte[]>? headLog)
     {
-        var scanner = new HttpRequestScanner();
+        var scanner = new HttpRequestScanner(headLog);
         var requests = new List<HttpRequestInfo>();
         var reported = false;
 

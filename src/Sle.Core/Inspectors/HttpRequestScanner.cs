@@ -16,11 +16,19 @@ public sealed class HttpRequestScanner
 
     private static readonly byte[] Http2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8.ToArray();
 
+    private readonly Action<byte[]>? _headObserver;
+
     private byte[] _buffer = new byte[16 * 1024];
     private int _length;
     private int _bodyRemaining;
     private bool _tls;
     private bool _http2;
+
+    /// <param name="headObserver">
+    /// Receives every complete head this scanner finds, parsed or not, for the diagnostic log. Null
+    /// unless that log is on, so no head is copied on the normal path.
+    /// </param>
+    public HttpRequestScanner(Action<byte[]>? headObserver = null) => _headObserver = headObserver;
 
     /// <summary>The stream opened with a TLS record, so no request URL is readable in it.</summary>
     public bool IsTls => _tls;
@@ -104,6 +112,11 @@ public sealed class HttpRequestScanner
             }
 
             var headLength = end + 4;
+
+            // The diagnostic log sees the head whether or not the sniffer can parse it: a head it
+            // discards is exactly what that log exists to show.
+            _headObserver?.Invoke(span[..headLength].ToArray());
+
             if (PayloadInspector.TryParseRequestHead(span[..headLength], out var info))
             {
                 results.Add(info);

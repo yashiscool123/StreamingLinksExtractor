@@ -80,6 +80,11 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
   "all files access"; the app explains that and links to the system screen.
 - **Capture credentials** is off by default and can only be changed while capture is stopped, so a
   run's privacy setting is never ambiguous.
+- **Diagnostic log** is off by default. When switched on, every request head the engine reads —
+  including one the sniffer cannot parse — is written verbatim to
+  `SLE_yyyyMMdd_HHmmss.requests.log` beside the CSV, which is the only way to see exactly what
+  reached the proxy or the tunnel. It can contain authorization headers and tokens, so leave it off
+  unless you are diagnosing a capture.
 - **Stop** finalises the CSV, shows its path, and restores the previous Windows proxy settings.
 - Capture never takes the device offline: on Android the tunnel relays TCP and UDP (DNS, QUIC, calls)
   through protected sockets, and on Windows only the WinINET proxy setting changes.

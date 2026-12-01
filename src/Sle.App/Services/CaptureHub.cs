@@ -89,6 +89,9 @@ public static class CaptureHub
             _writer = new CsvLogWriter(folder, DateTimeOffset.Now);
             _settings.LastCsvPath = _writer.FilePath;
             SaveSettings();
+
+            // The diagnostic log rides beside this capture's CSV, and only when it was asked for.
+            if (_settings.DiagnosticLog) RequestLog.Start(_writer.FilePath);
 #endif
 
             await _engine.StartAsync(OnCaptured);
@@ -113,6 +116,9 @@ public static class CaptureHub
         {
             // Stopping must always leave the app in a stopped state.
         }
+
+        // The diagnostic log belongs to the capture that just ended; it never outlives it.
+        RequestLog.Stop();
 
 #if !ANDROID
         _writer?.Dispose();
@@ -194,6 +200,19 @@ public static class CaptureHub
         if (_settings.DecryptPackages.SequenceEqual(chosen)) return;
 
         _settings.DecryptPackages = chosen;
+        SaveSettings();
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Opt-in diagnostic log of every request head the engines read, beside the CSV; applies the next
+    /// time capture starts. Off by default because a head can carry credentials.
+    /// </summary>
+    public static void SetDiagnosticLog(bool enabled)
+    {
+        if (_settings.DiagnosticLog == enabled) return;
+
+        _settings.DiagnosticLog = enabled;
         SaveSettings();
         Changed?.Invoke();
     }

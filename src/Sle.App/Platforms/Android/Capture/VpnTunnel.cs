@@ -6,6 +6,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using Sle.Core.Inspectors;
 using Sle.Core.Models;
+using Sle.Core.Storage;
 using Sle.Core.Tls;
 
 namespace Sle.App.Capture;
@@ -315,7 +316,8 @@ internal sealed class VpnTunnel
         private NetworkStream? _stream;
         private readonly object _sendGate = new();
         private readonly List<byte[]> _pending = new();
-        private readonly HttpRequestScanner _scanner = new();
+        // Null unless the diagnostic log is on, so an off log costs nothing per head.
+        private readonly HttpRequestScanner _scanner = new(RequestLog.Observer("android-vpn"));
         private readonly List<HttpRequestInfo> _requests = new();
         private readonly ResponseUrlScanner _responseScanner = new();
         private readonly List<ResponseUrlScanner.InferredUrl> _inferred = new();

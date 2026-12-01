@@ -96,6 +96,9 @@ public sealed class SleVpnService : global::Android.Net.VpnService
             Directory.CreateDirectory(folder);
             _writer = new CsvLogWriter(folder, DateTimeOffset.Now);
             CurrentCsvPath = _writer.FilePath;
+
+            // The diagnostic log rides beside this capture's CSV, and only when it was asked for.
+            if (CaptureHub.Settings.DiagnosticLog) RequestLog.Start(_writer.FilePath);
         }
         catch (Exception ex)
         {
@@ -129,6 +132,7 @@ public sealed class SleVpnService : global::Android.Net.VpnService
         if (_tun is null)
         {
             Log("VPN establish returned null");
+            RequestLog.Stop();
             _writer?.Dispose();
             _writer = null;
             StopForeground(StopForegroundFlags.Remove);
@@ -197,6 +201,7 @@ public sealed class SleVpnService : global::Android.Net.VpnService
 
         _tun = null;
 
+        RequestLog.Stop();
         _writer?.Dispose();
         _writer = null;
 

@@ -5,6 +5,7 @@ using System.Text;
 using Sle.App.Services;
 using Sle.Core.Inspectors;
 using Sle.Core.Models;
+using Sle.Core.Storage;
 
 namespace Sle.App.Capture;
 
@@ -149,8 +150,15 @@ public sealed class WindowsProxyEngine : ICaptureEngine
             var owner = TcpOwnerLookup.Resolve(clientPort);
 
             var stream = client.GetStream();
+
+            // Every head read goes to the diagnostic log when the user turned it on, including one
+            // the parser below rejects.
+            var headLog = RequestLog.Observer("windows-proxy");
+
             var head = await ReadHeaderAsync(stream, token, FirstHeadTimeout);
             if (head is null) return;
+
+            headLog?.Invoke(head);
 
             var text = Encoding.Latin1.GetString(head);
             var parts = text.Split("\r\n")[0].Split(' ');
@@ -199,6 +207,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
                 // No idle timeout here: a kept-alive connection may legitimately wait for its next
                 // request, and Stop cancels the read.
                 head = await ReadHeaderAsync(stream, token, timeout: null);
+                if (head is not null) headLog?.Invoke(head);
             }
         }
         catch (Exception)
@@ -225,7 +234,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         if (interceptor is not null &&
             await interceptor.HandleAsync(stream, connectHost, connectPort, connectAuthority,
                 (method, url, rowHost, headers) => Emit("https", rowHost, method, url, owner, headers),
-                token))
+                token, RequestLog.Observer("windows-proxy-tls")))
             return;
 
         using var upstream = new TcpClient();
