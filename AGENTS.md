@@ -258,7 +258,9 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
   entries are removed on FIN/RST.
 - The UI list is capped at 1000 rows and only receives newly seen URLs; repeat hits update counters
   without re-rendering.
-- Nothing polls on a timer. DNS replies are read per in-flight query with a 4 s timeout.
+- Nothing polls on a timer. Each relayed UDP endpoint reads its replies continuously and is closed
+  after 60 s of inactivity (`VpnTunnel.UdpIdleTimeout`); at the cap (`MaxUdpFlows` = 512) idle relays
+  are evicted first, so DNS, QUIC and calls keep working without unbounded sockets.
 - Windows relay uses 16 KB buffers and closes both sides when either ends.
 
 ## 11. Security & Privacy

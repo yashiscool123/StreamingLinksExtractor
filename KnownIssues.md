@@ -150,7 +150,7 @@ green build as proof of behaviour (`AGENTS.md` §7).
 ## Resolved
 
 - **A force-killed capture left the system proxy pointed at a dead port** (former `ToDos.md` item 2) —
-  fixed in commit `PLACEHOLDER_WINDOWS_RECOVERY`: the next launch calls `SystemProxyConfig.TryRecover`,
+  fixed in commit `f55ac3b`: the next launch calls `SystemProxyConfig.TryRecover`,
   which puts `ProxyEnable`/`ProxyServer`/`ProxyOverride` back whenever the registry still holds the
   endpoint SLE wrote, and says so in the status line. A proxy changed by hand since is left alone.
   Unreleased at the time of writing.
