@@ -277,6 +277,10 @@ A change counts as done when the affected check was actually run and its output 
   an origin that idle-times that unused connection out (a paused player) must not take the decrypted
   stream down with a forwarded FIN. The released socket's read loop exits immediately and any byte
   still in flight on it is dropped, never buffered or forwarded into the stream the app is reading.
+  It also runs that path against a real Kestrel origin that offers h2 only: the tunnel offers ALPN on
+  both legs, an HPACK-encoded request becomes a row with its exact path, query, user agent and host
+  attributed to the selected package, and the origin's reply comes back through the decrypted tunnel
+  — the Android h2 wiring, which no device test can reach here.
 -   Android QUIC-fallback check: the same `%TEMP%` tunnel harness arms decryption for one package with
   the switch on and asserts that a UDP 443 datagram from that package is dropped (nothing relayed, a
   status line naming the package) while the same datagram from an unselected package, a datagram on
