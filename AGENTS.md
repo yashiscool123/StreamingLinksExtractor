@@ -248,7 +248,8 @@ A change counts as done when the affected check was actually run and its output 
   app is relayed untouched, that a destination failing validation falls back to the byte relay with
   its host row intact, and that the plain destination socket is closed the moment decryption commits —
   an origin that idle-times that unused connection out (a paused player) must not take the decrypted
-  stream down with a forwarded FIN.
+  stream down with a forwarded FIN. The released socket's read loop exits immediately and any byte
+  still in flight on it is dropped, never buffered or forwarded into the stream the app is reading.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup

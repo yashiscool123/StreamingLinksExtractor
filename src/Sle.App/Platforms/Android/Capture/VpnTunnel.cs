@@ -163,7 +163,7 @@ internal sealed class VpnTunnel
             if (_flows.ContainsKey(key)) return;
             if (_flows.Count >= MaxFlows) return;
 
-            var flow = new TcpFlow(this, key, srcIp, dstIp, srcPort, dstPort, seq);
+            var flow = new TcpFlow(this, srcIp, dstIp, srcPort, dstPort, seq);
             _flows[key] = flow;
 
             var app = AndroidAppResolver.Resolve(
@@ -306,7 +306,6 @@ internal sealed class VpnTunnel
     internal sealed class TcpFlow
     {
         private readonly VpnTunnel _owner;
-        private readonly long _key;
         private readonly uint _clientIp;
         private readonly uint _serverIp;
         private readonly int _clientPort;
@@ -323,20 +322,24 @@ internal sealed class VpnTunnel
 
         private uint _serverSeq;
         private uint _clientSeq;
-        private bool _connected;
         private bool _tlsReported;
         private bool _closed;
 
         /// <summary>Set once decryption owns the flow and the plain destination socket is gone.</summary>
         private int _rawReleased;
 
+        /// <summary>
+        /// True while the plain destination socket still carries this flow. Once it is released it
+        /// may neither send nor receive another byte: the application is on the decrypted stream.
+        /// </summary>
+        private bool RawOwnsFlow => Volatile.Read(ref _rawReleased) == 0 && !_closed;
+
         public string Application { get; set; } = "Unknown app";
         public string Package { get; set; } = "uid:unknown";
 
-        public TcpFlow(VpnTunnel owner, long key, uint clientIp, uint serverIp, int clientPort, int serverPort, uint clientSeq)
+        public TcpFlow(VpnTunnel owner, uint clientIp, uint serverIp, int clientPort, int serverPort, uint clientSeq)
         {
             _owner = owner;
-            _key = key;
             _clientIp = clientIp;
             _serverIp = serverIp;
             _clientPort = clientPort;
@@ -373,7 +376,7 @@ internal sealed class VpnTunnel
                     {
                         // Decryption can take the flow while the connection is being made; the
                         // bytes it is holding belong to the TLS bridge, not to this socket.
-                        if (Volatile.Read(ref _rawReleased) != 0 || _closed)
+                        if (!RawOwnsFlow)
                         {
                             socket.Dispose();
                             return;
@@ -381,7 +384,6 @@ internal sealed class VpnTunnel
 
                         stream = new NetworkStream(socket, ownsSocket: false);
                         _stream = stream;
-                        _connected = true;
 
                         pending = _pending.ToArray();
                         _pending.Clear();
@@ -398,7 +400,7 @@ internal sealed class VpnTunnel
 
                     // A socket the interceptor released is not a failure of this flow: the app is
                     // already on the decrypted stream and must not see an RST for it.
-                    if (Volatile.Read(ref _rawReleased) != 0 || _closed) return;
+                    if (!RawOwnsFlow) return;
 
                     SendPacket(PacketUtil.FlagRst | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
                     Close();
@@ -412,37 +414,47 @@ internal sealed class VpnTunnel
             var stream = _stream;
             if (stream is null) return;
 
-            while (!_closed)
+            while (true)
             {
-                int read;
+                var read = -1;
+
                 try
                 {
                     read = await stream.ReadAsync(buffer, 0, buffer.Length, _owner._cts.Token);
                 }
                 catch (Exception)
                 {
-                    // Released by the interceptor: this socket no longer carries the flow, so its
-                    // failure must not reach the application.
-                    if (Volatile.Read(ref _rawReleased) != 0) return;
-
-                    // The destination reset, or the tunnel is closing: pass the failure on instead
-                    // of leaving the app on a half-open connection until its own timeout.
-                    SendPacket(PacketUtil.FlagRst | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
-                    Close();
-                    return;
+                    // The destination reset, the tunnel is closing, or the socket was disposed
+                    // underneath this read because decryption took the flow. The gate below decides
+                    // which of those the application hears about.
                 }
 
-                if (Volatile.Read(ref _rawReleased) != 0) return;
-
-                if (read <= 0)
+                // Everything the socket yields is forwarded under the same gate that releases it, so
+                // a byte that arrives as decryption commits is either delivered in full or dropped,
+                // never forwarded onto a stream the application has already moved off.
+                lock (_sendGate)
                 {
-                    // A close-delimited response ends here, so the client has to see the FIN.
-                    SendPacket(PacketUtil.FlagFin | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
-                    Close();
-                    return;
-                }
+                    if (!RawOwnsFlow) return;
 
-                SendPacket(PacketUtil.FlagPsh | PacketUtil.FlagAck, buffer.AsSpan(0, read));
+                    if (read < 0)
+                    {
+                        // Pass the failure on instead of leaving the app on a half-open connection
+                        // until its own timeout.
+                        SendPacket(PacketUtil.FlagRst | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
+                        Close();
+                        return;
+                    }
+
+                    if (read == 0)
+                    {
+                        // A close-delimited response ends here, so the client has to see the FIN.
+                        SendPacket(PacketUtil.FlagFin | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
+                        Close();
+                        return;
+                    }
+
+                    SendPacket(PacketUtil.FlagPsh | PacketUtil.FlagAck, buffer.AsSpan(0, read));
+                }
             }
         }
 
@@ -683,8 +695,6 @@ internal sealed class VpnTunnel
 
             lock (_sendGate)
             {
-                _connected = false;
-
                 try
                 {
                     _socket?.Shutdown(SocketShutdown.Both);
@@ -718,7 +728,12 @@ internal sealed class VpnTunnel
         {
             lock (_sendGate)
             {
-                if (_connected && _stream is not null)
+                // The socket was released while these bytes were in flight. Buffering them for a
+                // socket that no longer exists would only grow this flow, so they are dropped: the
+                // decrypted stream is the one the application is reading.
+                if (!RawOwnsFlow) return;
+
+                if (_stream is not null)
                 {
                     try
                     {
@@ -732,6 +747,7 @@ internal sealed class VpnTunnel
                 }
                 else
                 {
+                    // Still connecting: hold the bytes until the socket is there.
                     _pending.Add(payload);
                 }
             }
