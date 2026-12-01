@@ -11,16 +11,6 @@ diagnostics. Shipped work moves to the bottom of this file.
 
 ## v1.1 — Trustworthy capture (P0)
 
-### 2. Windows: recover a stale proxy after an abnormal exit
-If SLE is killed while capturing, `ProxyEnable`/`ProxyServer` stay pointed at a dead port until the
-next Stop. `AppSettings.PreviousProxy*` already persists enough to fix this.
-
-- On launch, if the saved values exist and `ProxyServer` still matches the SLE endpoint, restore the
-  previous settings and tell the user what happened.
-- Keep the current Stop-time restore as the normal path.
-- Done when: kill the process mid-capture, relaunch, and the registry values are back to their
-  pre-capture state without pressing Stop.
-
 ### 3. Android: IPv6 coverage, or an explicit warning
 The tunnel advertises only `0.0.0.0/0` and relays IPv4; on IPv6-only or IPv6-preferred carrier
 networks part of the traffic leaves unobserved while the UI implies full capture.
@@ -145,6 +135,13 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] Windows stale-proxy recovery (former roadmap item 2, unreleased) — `SystemProxyConfig` records
+      the endpoint it writes, and on launch `TryRecover` puts `ProxyEnable`/`ProxyServer`/
+      `ProxyOverride` back to the saved values, but only while the registry still holds exactly that
+      endpoint; the status line reports the repair. A proxy the user changed by hand in the meantime
+      is never overwritten, and a missing snapshot makes the launch a no-op. Proven with the `%TEMP%`
+      harness from `AGENTS.md` §7: 38 checks over the kill/relaunch sequence, including a corporate
+      proxy round trip and a second Stop.
 - [x] Windows keep-alive capture (former roadmap item 1, unreleased) — `WindowsProxyEngine` parses and
       records every request head on a client connection, forwards each request body (`Content-Length`
       or chunked) so the next head starts at the right byte, and reopens the upstream connection when

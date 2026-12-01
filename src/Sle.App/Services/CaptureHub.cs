@@ -16,6 +16,7 @@ public static class CaptureHub
 #endif
     private static SettingsStore? _store;
     private static AppSettings _settings = new();
+    private static string? _startupNotice;
 
     public static event Action? Changed;
 
@@ -34,12 +35,32 @@ public static class CaptureHub
 
     public static AppSettings Settings => _settings;
 
+    /// <summary>Hands the UI a one-shot message about something that happened before it opened.</summary>
+    public static string? TakeStartupNotice()
+    {
+        var notice = _startupNotice;
+        _startupNotice = null;
+        return notice;
+    }
+
     public static void Initialize(SettingsStore store, string defaultFolder)
     {
         _store = store;
         _settings = store.Load();
         if (string.IsNullOrWhiteSpace(_settings.OutputFolder))
             _settings.OutputFolder = defaultFolder;
+
+#if WINDOWS
+        // A capture that was killed instead of stopped leaves the system proxy pointed at a dead
+        // port, which makes every WinINET application look offline.
+        if (Sle.App.Capture.SystemProxyConfig.TryRecover(_settings))
+        {
+            _startupNotice =
+                "The system proxy was still pointed at a stopped capture, so it has been restored " +
+                "to how you had it.";
+            SaveSettings();
+        }
+#endif
     }
 
     public static async Task<(bool Ok, string Message)> StartAsync()

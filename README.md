@@ -73,7 +73,8 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
     anywhere. Capture survives the app being swiped away and restarts itself if the process is
     killed; the VPN permission prompt appears the first time.
   - **Windows**: a loopback proxy registered as your per-user WinINET proxy. Closing the window
-    while capturing is refused until you press Stop.
+    while capturing is refused until you press Stop. If a run is killed from outside instead, the
+    next launch puts the proxy back the way you had it and says so in the status line.
 - **Choose folder** picks the destination and persists it. On Android 11+ writing there needs
   "all files access"; the app explains that and links to the system screen.
 - **Capture credentials** is off by default and can only be changed while capture is stopped, so a

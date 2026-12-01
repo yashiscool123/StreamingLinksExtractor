@@ -132,7 +132,8 @@ src/Sle.Core/
   Storage/CsvLogWriter.cs        SLE_*.csv creation, escaping, flush-per-row, fixed header;
                                 one row per captured request (no dedupe)
   Storage/CaptureStore.cs        process-wide dedupe list + Recorded/Cleared events
-  Configuration/AppSettings.cs   persisted settings + previous Windows proxy values
+  Configuration/AppSettings.cs   persisted settings + previous Windows proxy values + the endpoint
+                                SLE wrote, which is how a killed run is recognised at launch
 
 src/Sle.App/
   App.xaml.cs                    settings init; Windows window close guard while capturing
@@ -153,7 +154,8 @@ src/Sle.App/
     Capture/WindowsProxyEngine.cs  proxy accept loop, CONNECT tunnel, every plain-HTTP request head on
                                   a keep-alive connection, request-body framing, upstream relay
     Capture/TcpOwnerLookup.cs      loopback port -> PID -> process name
-    Capture/SystemProxyConfig.cs   registry switch + InternetSetOption refresh + restore
+    Capture/SystemProxyConfig.cs   switch/restore/recover decisions over an injectable store
+    Capture/RegistryProxyStore.cs  the real store: HKCU proxy values + InternetSetOption refresh
 ```
 
 ## 6. Build & Run
@@ -200,6 +202,12 @@ A change counts as done when the affected check was actually run and its output 
   plus the captured absolute URL with query, the host column and a non-`Unknown app` attribution.
   The registry switch is excluded from the harness on purpose: a test must not leave the machine's
   proxy pointed at a dead port.
+- Windows proxy-recovery check: a throwaway harness in `%TEMP%` that compiles `SystemProxyConfig.cs`
+  with the registry behind a fake `IProxySettingsStore`, so the real proxy is never touched. It
+  asserts the kill/relaunch sequence: Enable saves the pre-capture values, a relaunch after a kill
+  restores them and reports it, a corporate proxy round-trips exactly, a proxy the user changed by
+  hand since is not overwritten, a second Stop changes nothing, and an unreadable store throws
+  nothing.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
@@ -221,6 +229,9 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
   explained; the task keeps running until Stop is pressed.
 - Both engines must restore a clean state on Stop: write buffers flushed, sockets closed, foreground
   state removed, Windows proxy restored.
+- Windows: a killed process cannot restore anything, so the next launch repairs the proxy itself
+  (`SystemProxyConfig.TryRecover`) and says so in the status line. Never widen that repair to a proxy
+  value SLE did not write.
 
 ## 9. Storage & Permissions
 

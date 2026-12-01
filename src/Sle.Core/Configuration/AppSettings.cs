@@ -17,6 +17,12 @@ public sealed class AppSettings
     public string? PreviousProxyOverride { get; set; }
 
     /// <summary>
+    /// Windows: the endpoint SLE wrote into ProxyServer. Comparing it with the registry at launch
+    /// is how a capture that was killed instead of stopped is recognised and undone.
+    /// </summary>
+    public string? ActiveProxyEndpoint { get; set; }
+
+    /// <summary>
     /// Write credential material (authorization headers, cookies, URL user info, credential query
     /// parameters) into the credentials column. Off by default: captured CSVs can contain tokens.
     /// </summary>

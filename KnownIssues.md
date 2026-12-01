@@ -102,16 +102,6 @@ the capture budget on a long run.
 
 ## Windows
 
-### KI-10 — A force-killed capture leaves the system proxy pointed at a dead port
-**Status:** Open · **Area:** Windows · tracked as `ToDos.md` item 2
-
-Stop restores the previous `ProxyEnable`/`ProxyServer`/`ProxyOverride` values, but killing the
-process while it is capturing leaves your WinINET proxy set to `127.0.0.1:<port>` with nothing
-listening. Browsers and WinINET apps then fail to load pages until the proxy is cleared.
-
-**Workaround:** start SLE and press Stop (the normal restore path runs), or turn the proxy off in
-Windows *Settings → Network & internet → Proxy*. There is no automatic recovery on launch yet.
-
 ### KI-11 — Windows ARM64 build is packaged but never executed
 **Status:** Unverified · **Area:** Windows packaging
 
@@ -154,6 +144,11 @@ green build as proof of behaviour (`AGENTS.md` §7).
 
 ## Resolved
 
+- **A force-killed capture left the system proxy pointed at a dead port** (former `ToDos.md` item 2) —
+  fixed in commit `PLACEHOLDER_WINDOWS_RECOVERY`: the next launch calls `SystemProxyConfig.TryRecover`,
+  which puts `ProxyEnable`/`ProxyServer`/`ProxyOverride` back whenever the registry still holds the
+  endpoint SLE wrote, and says so in the status line. A proxy changed by hand since is left alone.
+  Unreleased at the time of writing.
 - **Windows captured only the first request per proxy connection** (former `ToDos.md` item 1) —
   fixed in commit `b55993d`: every request head on a keep-alive client connection is parsed and
   emitted, request bodies are forwarded by `Content-Length`/chunked framing, and an upstream

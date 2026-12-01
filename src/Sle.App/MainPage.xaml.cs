@@ -30,6 +30,9 @@ public partial class MainPage : ContentPage
     {
         base.OnAppearing();
         RefreshChrome();
+
+        if (CaptureHub.TakeStartupNotice() is { Length: > 0 } notice)
+            StatusLabel.Text = notice;
     }
 
     private void OnRecorded(CaptureRecord record) =>
