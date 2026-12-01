@@ -135,6 +135,13 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] Windows opt-in HTTPS decryption (unreleased) — **Decrypt HTTPS for full paths** generates a local
+      CA, trusts it only in `CurrentUser\Root` after the Windows prompt, authenticates the destination
+      before answering the client, and then records the full path, query string and headers of every
+      decrypted request; turning it off removes the trust entry. Proven with the `%TEMP%` harness from
+      `AGENTS.md` §7: 17 checks, including two keep-alive requests over one decrypted connection, an
+      unauthenticated origin falling back to the byte tunnel, and a pinned client still yielding its
+      host-and-port row.
 - [x] Windows stale-proxy recovery (former roadmap item 2, unreleased) — `SystemProxyConfig` records
       the endpoint it writes, and on launch `TryRecover` puts `ProxyEnable`/`ProxyServer`/
       `ProxyOverride` back to the saved values, but only while the registry still holds exactly that

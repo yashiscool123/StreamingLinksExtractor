@@ -74,7 +74,8 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
     killed; the VPN permission prompt appears the first time.
   - **Windows**: a loopback proxy registered as your per-user WinINET proxy. Closing the window
     while capturing is refused until you press Stop. If a run is killed from outside instead, the
-    next launch puts the proxy back the way you had it and says so in the status line.
+    next launch puts the proxy back the way you had it and says so in the status line. HTTPS is
+    recorded as host and port unless **Decrypt HTTPS for full paths** is switched on.
 - **Choose folder** picks the destination and persists it. On Android 11+ writing there needs
   "all files access"; the app explains that and links to the system screen.
 - **Capture credentials** is off by default and can only be changed while capture is stopped, so a
@@ -145,13 +146,16 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
 
 ## Honest limits
 
-- **HTTPS paths cannot be captured** by any app without root or a trusted MITM certificate. SLE
-  records the host and port, which is what identifies a stream's CDN. Android 11+ stops an app from
-  even prompting for a CA install, apps since Android 7 ignore user-added CAs, and a system CA needs
-  root, so this cannot be automated from inside the app. Plain HTTP is captured in full: path, query
-  string, port and percent-encoding byte for byte. As soon as one HTTPS row is captured the window
-  shows a hint that those rows carry the host and port only, so such a row is never mistaken for a
-  truncated URL.
+- **HTTPS paths need the opt-in decryption.** By default an HTTPS row carries the host and port,
+  which is what identifies a stream's CDN. Plain HTTP is captured in full either way: path, query
+  string, port and percent-encoding byte for byte.
+- **Decrypt HTTPS for full paths** (Windows, off by default) generates a local certificate authority,
+  asks you to trust it for your own Windows account, and then records the full path, query string and
+  headers of HTTPS requests. Two things still fail while it is on: applications that pin certificates
+  reject the certificate and their streams stop working, and servers that only speak HTTP/2 are not
+  readable (SLE offers HTTP/1.1). Switch it off to go back to the previous behaviour, which also
+  removes the trust entry. Android cannot do this: Android 11+ blocks an app from starting a CA
+  install, apps since Android 7 ignore user-added CAs, and a system CA needs root.
 - **QUIC/HTTP3** (UDP 443) is not captured on either platform.
 - Windows apps that ignore the system proxy (some games, custom network stacks) are not captured.
 - Android versions below 10 (API 29) cannot attribute traffic to an app; rows say `Unknown app`.

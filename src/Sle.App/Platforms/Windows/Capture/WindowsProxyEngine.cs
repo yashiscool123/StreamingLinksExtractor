@@ -31,6 +31,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
     private Action<CaptureRecord>? _sink;
     private int _port;
     private bool _includeCredentials;
+    private TlsInterceptor? _interceptor;
 
     public string Name => "windows-proxy";
 
@@ -40,6 +41,7 @@ public sealed class WindowsProxyEngine : ICaptureEngine
     {
         _sink = sink;
         _includeCredentials = CaptureHub.Settings.CaptureCredentials;
+        _interceptor = CreateInterceptor();
         _port = FindFreePort(8899);
         _listener = new TcpListener(IPAddress.Loopback, _port);
         _listener.Start();
@@ -60,6 +62,8 @@ public sealed class WindowsProxyEngine : ICaptureEngine
             _cts.Cancel();
             _listener?.Stop();
             _listener = null;
+            _interceptor?.Dispose();
+            _interceptor = null;
             SystemProxyConfig.Restore(CaptureHub.Settings);
             CaptureHub.SaveSettings();
         }
@@ -69,6 +73,30 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// HTTPS decryption is only armed when the user switched it on <em>and</em> the local CA is trusted
+    /// by this profile; otherwise capture behaves exactly as before.
+    /// </summary>
+    private static TlsInterceptor? CreateInterceptor()
+    {
+        if (!CaptureHub.Settings.TlsInterception) return null;
+
+        try
+        {
+            var authority = CertificateAuthority.LoadOrCreate(
+                Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "sle.ca.pfx"));
+
+            if (authority.IsTrusted) return new TlsInterceptor(authority);
+
+            authority.Dispose();
+            return null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private static int FindFreePort(int preferred)
@@ -181,6 +209,17 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         if (!PayloadInspector.TrySplitAuthority(target, 443, out var connectHost, out var connectPort))
             return;
 
+        var connectAuthority = PayloadInspector.BuildAuthority(connectHost, connectPort, 443);
+
+        // Opt-in HTTPS decryption: the destination is authenticated first, and a false answer means
+        // the client stream was not touched, so the plain tunnel below still runs as it always has.
+        var interceptor = _interceptor;
+        if (interceptor is not null &&
+            await interceptor.HandleAsync(stream, connectHost, connectPort, connectAuthority,
+                (method, url, rowHost, headers) => Emit("https", rowHost, method, url, owner, headers),
+                token))
+            return;
+
         using var upstream = new TcpClient();
         await upstream.ConnectAsync(connectHost, connectPort, token);
         upstream.NoDelay = true;
@@ -188,7 +227,6 @@ public sealed class WindowsProxyEngine : ICaptureEngine
         var upstreamStream = upstream.GetStream();
         await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection established\r\n\r\n"), token);
 
-        var connectAuthority = PayloadInspector.BuildAuthority(connectHost, connectPort, 443);
         Emit("https", connectHost, "CONNECT", PayloadInspector.BuildUrl("https", connectAuthority, "/"), owner);
 
         await Task.WhenAll(

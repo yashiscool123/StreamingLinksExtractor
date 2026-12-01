@@ -74,6 +74,12 @@ public partial class MainPage : ContentPage
         _syncingCredentials = true;
         CredentialsCheck.IsChecked = CaptureHub.Settings.CaptureCredentials;
         CredentialsCheck.IsEnabled = !running;
+        DecryptCheck.IsChecked = CaptureHub.Settings.TlsInterception;
+        DecryptCheck.IsEnabled = !running;
+#if ANDROID
+        // HTTPS decryption is a Windows feature: Android cannot trust a CA it installs itself.
+        DecryptCheck.IsVisible = false;
+#endif
         _syncingCredentials = false;
 
         var folder = CaptureHub.Settings.OutputFolder;
@@ -100,6 +106,20 @@ public partial class MainPage : ContentPage
     {
         if (_syncingCredentials) return;
         CaptureHub.SetCaptureCredentials(e.Value);
+    }
+
+    private void OnDecryptChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        if (_syncingCredentials) return;
+        if (CaptureHub.SetTlsInterception(e.Value)) return;
+
+        _syncingCredentials = true;
+        DecryptCheck.IsChecked = false;
+        _syncingCredentials = false;
+
+        _ = DisplayAlertAsync("HTTPS decryption not enabled",
+            "Windows did not accept the local certificate, so HTTPS stays encrypted. " +
+            "Approve the security prompt and switch it on again.", "OK");
     }
 
     private async void OnChooseFolderClicked(object? sender, EventArgs e)

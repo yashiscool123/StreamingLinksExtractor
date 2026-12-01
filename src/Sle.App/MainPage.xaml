@@ -29,6 +29,15 @@
                        TextColor="#9CC2D4"
                        VerticalTextAlignment="Center" />
             </HorizontalStackLayout>
+            <HorizontalStackLayout Spacing="8" Margin="-6,0,0,0">
+                <CheckBox x:Name="DecryptCheck"
+                          CheckedChanged="OnDecryptChanged"
+                          Color="#1F7A4D" />
+                <Label Text="Decrypt HTTPS for full paths (installs a local CA)"
+                       FontSize="13"
+                       TextColor="#9CC2D4"
+                       VerticalTextAlignment="Center" />
+            </HorizontalStackLayout>
             <Label x:Name="HostOnlyHintLabel"
                    Text="HTTPS rows show the server host and port only: TLS encrypts the path and query string, so they never reach the app."
                    FontSize="12"

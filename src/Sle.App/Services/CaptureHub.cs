@@ -128,6 +128,41 @@ public static class CaptureHub
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// Opt-in HTTPS decryption. On Windows the local CA is created and trusted first; when Windows
+    /// does not accept it the setting is left alone and the caller is told why.
+    /// </summary>
+    public static bool SetTlsInterception(bool enabled)
+    {
+        if (_settings.TlsInterception == enabled) return true;
+
+#if WINDOWS
+        var path = Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "sle.ca.pfx");
+
+        try
+        {
+            if (enabled)
+            {
+                using var authority = Sle.App.Capture.CertificateAuthority.LoadOrCreate(path);
+                if (!authority.EnsureTrusted()) return false;
+            }
+            else
+            {
+                Sle.App.Capture.CertificateAuthority.Untrust(path);
+            }
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+#endif
+
+        _settings.TlsInterception = enabled;
+        SaveSettings();
+        Changed?.Invoke();
+        return true;
+    }
+
     /// <summary>Opt-in capture of credentials; applies the next time capture starts.</summary>
     public static void SetCaptureCredentials(bool enabled)
     {

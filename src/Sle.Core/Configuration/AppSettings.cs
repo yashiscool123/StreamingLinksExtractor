@@ -27,6 +27,12 @@ public sealed class AppSettings
     /// parameters) into the credentials column. Off by default: captured CSVs can contain tokens.
     /// </summary>
     public bool CaptureCredentials { get; set; }
+
+    /// <summary>
+    /// Windows only, off by default: decrypt HTTPS through a local CA so the request path and query
+    /// string can be recorded. Nothing is intercepted unless the CA is trusted by this profile.
+    /// </summary>
+    public bool TlsInterception { get; set; }
 }
 
 public sealed class SettingsStore

@@ -22,16 +22,21 @@ boundary · **Unverified**: implemented and compiled, but never exercised on tha
 
 ## Capture coverage
 
-### KI-01 — HTTPS request paths and headers are not captured
-**Status:** By design · **Area:** both engines
+### KI-01 — HTTPS request paths need the opt-in decryption
+**Status:** Opt-in on Windows · By design on Android · **Area:** both engines
 
-TLS rows carry the contacted host and port only (`https://host/`, or `https://host:8443/` when the
-connection does not use 443); `headers`, `user_agent`, `referer`, `accept`, `content_type`, `range`
-and `credentials` stay empty for them. The host is what identifies a stream's CDN, but the path,
-segment name and query string of an HTTPS request are invisible.
+Without decryption an HTTPS row carries the contacted host and port only (`https://host/`, or
+`https://host:8443/` when the connection does not use 443); `headers`, `user_agent`, `referer`,
+`accept`, `content_type`, `range` and `credentials` stay empty for it. The path, segment name and
+query string of an HTTPS request are invisible.
 
-A transparent MITM would need a trusted CA on the device and would break every app that pins
-certificates, so it is deliberately not implemented (`AGENTS.md` §4, §15).
+On Windows, **Decrypt HTTPS for full paths** closes that gap: the proxy terminates TLS with a locally
+generated CA that the user trusted for their own account, then records the path, the exact query
+string and the headers exactly as it does for plain HTTP. It is off by default, and the next section
+is why Android cannot have the same switch.
+
+A transparent MITM needs a trusted CA on the device and breaks every app that pins certificates, so it
+is off unless the user asks for it (`AGENTS.md` §4, §11, §15).
 
 **Why a CA generated and installed by the app cannot fix it** (checked against the platform docs,
 2026-12):
@@ -47,6 +52,18 @@ certificates, so it is deliberately not implemented (`AGENTS.md` §4, §15).
 
 So a generated CA would not be trusted by the applications being captured, and terminating their TLS
 would turn working streams into certificate errors: capture would get worse, not better.
+
+### KI-14 — Windows HTTPS decryption breaks apps that pin certificates
+**Status:** By design (the cost of the opt-in) · **Area:** Windows
+
+While **Decrypt HTTPS for full paths** is on, an application that pins its TLS certificate — many
+streaming players and banking apps — rejects the locally signed one. That connection then fails with a
+certificate error and the row falls back to host and port; the app keeps working again as soon as the
+option is switched off. Servers that only speak HTTP/2 are not readable either, because the
+interceptor offers HTTP/1.1 only.
+
+**Workaround:** leave the option off for those apps, or capture them on Android, where nothing is
+decrypted.
 
 ### KI-02 — QUIC/HTTP3 traffic is not captured
 **Status:** By design · **Area:** both engines

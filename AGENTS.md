@@ -55,6 +55,10 @@ One repo, one solution, one UI — two native capture engines:
   stream that requests the same segment 200 times writes 200 rows, each with its own timestamp and
   headers. The in-memory list (`CaptureStore`) still collapses repeats per (application, URL) and
   counts them; the `hits` column stays in place and a row written by the CSV writer carries `1`.
+- **Decrypt HTTPS for full paths** (Windows, opt-in, default off) is the only way an HTTPS row can
+  carry a path. It generates a local CA, trusts it only in the current user's root store after the
+  Windows prompt, and records full paths for applications that accept it. Off means the row is the
+  host and port, which stays the default.
 
 ## 3. Platform Truths (verified; do not re-litigate)
 
@@ -109,10 +113,14 @@ code delivers and what nobody can deliver must stay separated in every answer:
 - Delivered: one installable app for Android phone, Android TV (leanback launcher category, D-pad
   focusable UI, no touchscreen required) and Windows; the same CSV contract and the same Start/Stop
   behaviour on all three.
-- Not deliverable by any app without root or a device certificate: **the full path of an HTTPS
-  request**. TLS is end-to-end encrypted; SLE records the SNI host (`https://host/`) and, for plain
-  HTTP, every request's complete URL with its exact query string. A transparent MITM would need a trusted CA on the device
-  and would break every app that pins certificates — it is deliberately not implemented.
+- Delivered by default: for plain HTTP every request's complete URL with its exact query string;
+  for HTTPS the SNI host and port (`https://host/`, `https://host:8443/`).
+- On Windows only, opt-in: the **full path and query of an HTTPS request**, through TLS interception
+  with a locally generated CA the user trusts for their own account. It is off by default, it breaks
+  applications that pin certificates, and nothing about it is silent (`KnownIssues.md` KI-01, KI-14).
+- Not deliverable by any app on Android without root, a device owner, or a user-installed CA the app
+  opts into: **the full path of an HTTPS request**. TLS is end-to-end encrypted, Android 11+ refuses an
+  app-started CA install prompt, and API 24+ apps ignore user-added CAs.
 - QUIC/HTTP3 traffic (UDP 443) is not captured on either platform. Android relays UDP only for DNS.
 - Apps that ignore the Windows system proxy, or Android apps excluded from the VPN by the user, are
   invisible to SLE.
@@ -157,6 +165,10 @@ src/Sle.App/
     Capture/TcpOwnerLookup.cs      loopback port -> PID -> process name
     Capture/SystemProxyConfig.cs   switch/restore/recover decisions over an injectable store
     Capture/RegistryProxyStore.cs  the real store: HKCU proxy values + InternetSetOption refresh
+    Capture/CertificateAuthority.cs opt-in local CA: PFX in the profile, per-host leaf certificates,
+                                   trust check/install/remove in the current user's root store
+    Capture/TlsInterceptor.cs      terminates TLS for one CONNECT tunnel (destination authenticated
+                                   first, HTTP/1.1 only) and records every decrypted request head
 ```
 
 ## 6. Build & Run
@@ -219,6 +231,13 @@ A change counts as done when the affected check was actually run and its output 
   segment, in 7-byte segments and one byte per segment, plus a non-default port, an absolute-form
   target, pipelined requests, a 3 KB signed query, preserved percent-encoding, a chunked body
   followed by another request, and the host-only TLS row.
+- Windows HTTPS-interception check: a throwaway harness in `%TEMP%` that compiles
+  `CertificateAuthority.cs`/`TlsInterceptor.cs` and drives a real TLS client through a real TLS origin
+  on loopback. It asserts the CA is created once and reused, two keep-alive requests over one decrypted
+  connection become two rows with their full paths, queries and headers, an origin whose certificate
+  does not validate falls back to the byte tunnel without consuming client bytes, and a client that
+  rejects the CA still yields its host-and-port row. It never installs a certificate: the test client
+  trusts the CA explicitly.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
 - Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
@@ -278,13 +297,21 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 - Credentials are opt-in (`Capture credentials`, default off). Without it the `credentials` column is
   empty and authorization/cookie header values are recorded as `<redacted>`; never make that default
   on, and never lower the redaction to "help" a capture.
-- No certificate is installed and no TLS is intercepted: the app never weakens device security.
+- TLS interception is opt-in, Windows only, and default off. When it is on: the CA is generated
+  locally, trusted only in `CurrentUser\Root` after the Windows prompt, removed from the store when the
+  option is switched off, and never installed by a background action. The destination is authenticated
+  against the machine's normal trust rules *before* the client is answered, and a destination that
+  fails validation is relayed untouched. ALPN is not offered, so both legs stay on HTTP/1.1, which is
+  the only HTTP the interceptor can read. Never enable it by default, never weaken upstream validation
+  to make interception succeed, and never log or export the CA private key.
 
 ## 12. Known Limits & Failure Modes
 
-- HTTPS: host/SNI and port only, never the path, and no request headers exist for a TLS row — `headers`,
-  `  `user_agent` and `credentials` stay empty. The window shows a hint whenever a host-only row is
-  captured; do not quietly imply more.
+- HTTPS without decryption: host/SNI and port only, never the path, and no request headers exist for
+  such a row — `headers`, `user_agent` and `credentials` stay empty. The window shows a hint whenever
+  one is captured; do not quietly imply more.
+- HTTPS with decryption on (Windows): paths are recorded, but a pinned application rejects the local
+  CA and its stream fails until the option is switched off (KI-14).
 - QUIC/HTTP3 (UDP 443) is not captured.
 - Android below API 10 cannot attribute flows to apps (`Unknown app`).
 - Android: a second VPN (or the OS) can take the tunnel; capture stops with the system's revoke
@@ -296,7 +323,8 @@ that start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them
 
 ## 13. Bad Decisions to Avoid
 
-- Claiming the full HTTPS URL, or adding a MITM CA "for completeness".
+- Claiming a full HTTPS URL without interception, or switching interception on by default / without
+  a trusted local CA and an authenticated destination.
 - Listening on `0.0.0.0`, or leaving the Windows proxy enabled after Stop.
 - Calling `StartForeground` after `establish()`, or omitting `foregroundServiceType` on API 34+.
 - Capturing in the Activity instead of the service (dies with the screen).
@@ -361,7 +389,8 @@ unzip -l dist/SLE-<v>-windows-universal.zip | grep -E "windows-(x64|arm64)/Sle.A
 
 ## 15. Not Planned
 
-- TLS interception / certificate installation.
+- TLS interception or CA installation on Android: an app cannot install one (Android 11+), API 24+
+  apps ignore user-added CAs and a system CA needs root (`KnownIssues.md` KI-01).
 - Root-only packet capture, or bundling tcpdump/libpcap.
 - Cloud upload, accounts, sync, or any server component.
 - iOS, macOS or Linux targets (the capture engines do not exist there in this design).
