@@ -1,6 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+	<!--
+	  Package visibility (API 30+): PackageManager.getPackagesForUid returns an empty list for a
+	  caller that declares neither <queries> nor QUERY_ALL_PACKAGES, so without this every row
+	  names the owning uid instead of the application (KnownIssues.md KI-16). Declaring the two
+	  launcher intents makes every installable app visible — every app that streams has one — and
+	  keeps QUERY_ALL_PACKAGES (a Play-restricted permission) out of the build.
+	-->
+	<queries>
+		<intent>
+			<action android:name="android.intent.action.MAIN" />
+			<category android:name="android.intent.category.LAUNCHER" />
+		</intent>
+		<intent>
+			<action android:name="android.intent.action.MAIN" />
+			<category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+		</intent>
+	</queries>
+
 	<application android:allowBackup="false"
 	             android:icon="@mipmap/appicon"
 	             android:roundIcon="@mipmap/appicon_round"

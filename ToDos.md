@@ -38,19 +38,6 @@ runs it.
   and attach its output to the release.
 -   Done when: a tag build fails for a single-ABI APK or a missing Windows architecture.
 
-### 19. Android: record the application label, not its uid
-`PackageManager.getPackagesForUid` is filtered for a targetSdk 30+ caller (`KnownIssues.md` KI-16), so
-every Android row currently carries `uid <n>` where the CSV contract promises the app name.
-
-- Declare `QUERY_ALL_PACKAGES` (this build is sideloaded, so Play's approval process for that
-  permission does not apply) or a `<queries>` block that covers launcher activities; the existing uid
-  label cache stays as it is.
-- Done when: a capture on the emulator or a device shows the requesting app's label in `application`
-  and its package in `package_or_process`, and the uid fallback still appears when lookup genuinely
-  fails.
-
----
-
 ## v1.2 — Usable at scale (P1)
 
 ### 6. Filter and copy in the live list
@@ -146,6 +133,16 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] Android application attribution (former roadmap item 19) — `AndroidManifest.xml` declares
+      `<queries>` intents for `MAIN`/`LAUNCHER` and `MAIN`/`LEANBACK_LAUNCHER`, so
+      `PackageManager.getPackagesForUid` is no longer filtered for this `targetSdk` and
+      `AndroidAppResolver` writes the app label into `application` and its package into
+      `package_or_process`; the uid cache and its fallback are unchanged. Proven on the API 34 x86_64
+      emulator: the launcher probe is recorded as `SleProbe` / `com.companyname.SleProbe` and shell
+      traffic as `Shell` / `com.android.shell`, while a launcher-less build of the probe — invisible
+      to `<queries>` — still recorded `uid 10142` / `uid:10142` with its requests relayed. An app with
+      no launcher activity keeps that fallback, which is the cost of not requesting
+      `QUERY_ALL_PACKAGES`.
 - [x] Android IPv4 byte order (former roadmap item 18, unreleased) — `PacketUtil.ToAddress` is the one
       conversion from a packet's network-order address to an `IPAddress`, used by `RelayTarget`, the
       QUIC decision, `AndroidAppResolver` attribution and both destination connects, so a header

@@ -81,6 +81,11 @@ One repo, one solution, one UI — two native capture engines:
   (`AndroidAppResolver`). The binding takes the **raw protocol number** (`Android.Net.ProtocolType`
   does not exist in this ref pack). Below API 29 the row says `Unknown app`; there is no substitute
   API for VPN traffic.
+- Package visibility is part of that attribution: with `targetSdk` 30+ `getPackagesForUid` returns an
+  empty list unless the manifest declares `<queries>` or `QUERY_ALL_PACKAGES`. The manifest declares
+  the `MAIN`/`LAUNCHER` and `MAIN`/`LEANBACK_LAUNCHER` intents, which covers every app that can be
+  started on a phone or a TV; `QUERY_ALL_PACKAGES` is deliberately not used. An app with no launcher
+  activity still resolves to `uid <n>`.
 - The VPN must be a **foreground service** with `foregroundServiceType="specialUse"` on API 34+,
   otherwise `StartForeground` throws `MissingForegroundServiceTypeException`. The service attribute
   sets it; the merged manifest shows `foregroundServiceType=0x40000000`.
@@ -315,9 +320,15 @@ A change counts as done when the affected check was actually run and its output 
   the client received bytes only that destination could have sent (a unique body from a host server
   the test controls, reached as `10.0.2.2`), and that `package_or_process` holds the requesting app's
   own uid — that uid only resolves if `getConnectionOwnerUid` was queried with the addresses the
-  packet actually named. On API 34 the label comes back as `uid <n>` (`KnownIssues.md` KI-16), so
-  assert the uid, not the name. A physical phone or TV still cannot be attached here, so hardware
-  runtime stays unverified: say exactly that.
+  packet actually named. Also assert that the same row carries the app's **package** in
+  `package_or_process` and its **label** in `application`: package visibility is declared with
+  `<queries>` launcher intents, and without it `getPackagesForUid` returns an empty list. The
+  fallback needs an app `<queries>` cannot see: build the probe a second time without a launcher
+  filter (`MainLauncher = false`, `Exported = true`, its own `ApplicationId`), start it with
+  `am start -n <pkg>/<activity>`, and assert the row falls back to `uid <n>` / `uid:<n>` while its
+  requests still succeed. `adb shell` is not a fallback case — it resolves to `Shell` /
+  `com.android.shell`. A physical phone or TV still cannot be attached here, so hardware runtime
+  stays unverified: say exactly that.
 - Never report "works" for something only compiled.
 
 Shell mechanics on this machine: Git Bash; Android SDK at `%LOCALAPPDATA%\Android\Sdk`; prefix paths

@@ -134,21 +134,6 @@ is full (`MaxFlows` = 4096) a new `SYN` is not tracked at all and goes unanswere
 connection stalls instead of being captured. Memory stays bounded, but the stale entries come out of
 the capture budget on a long run.
 
-### KI-16 — Android rows name a uid instead of the application
-**Status:** Open · **Area:** Android · tracked as `ToDos.md` item 19
-
-The `application` column reads `uid <n>` and `package_or_process` reads `uid:<n>` for every captured
-row on Android 11+. The flow itself is attributed correctly — `getConnectionOwnerUid` returns the
-real owning uid — but `PackageManager.getPackagesForUid` is filtered for a caller that targets API 30+
-and declares neither a `<queries>` element nor `QUERY_ALL_PACKAGES`, so `AndroidAppResolver.LookupPackage`
-finds no package and falls back to the uid. Seen on an API 34 emulator: a request from a test app
-(uid 10145) was recorded as `uid 10145` rather than its label.
-
-**Workaround:** none in-app. `package_or_process` still identifies the application by uid
-(`adb shell pm list packages --uid <n>`).
-
----
-
 ## Windows
 
 ### KI-11 — Windows ARM64 build is packaged but never executed
@@ -197,6 +182,18 @@ green build as proof of behaviour (`AGENTS.md` §7).
 
 ## Resolved
 
+- **Android rows named a uid instead of the application** (former KI-16, `ToDos.md` item 19) — fixed
+  for v1.0.6 (unreleased): `AndroidManifest.xml` now declares `<queries>` intents for
+  `MAIN`/`LAUNCHER` and `MAIN`/`LEANBACK_LAUNCHER`, so `PackageManager.getPackagesForUid` returns the
+  owning package for a `targetSdk` 37 caller instead of an empty list, and
+  `AndroidAppResolver.LookupPackage` fills `application` with the app label and `package_or_process`
+  with its package. Proven on an API 34 x86_64 emulator (`SLE_20261202_135629.csv`): the probe app
+  installed with its launcher activity is recorded as `SleProbe` / `com.companyname.SleProbe`, and
+  `adb shell` traffic as `Shell` / `com.android.shell`. A second build of the same probe with no
+  launcher filter — invisible to `<queries>` — still relaid its requests (`HTTP 200`, 9-byte body)
+  and fell back to `uid 10142` / `uid:10142`, so the fallback is exercised, not assumed.
+  `QUERY_ALL_PACKAGES` is deliberately not used, which is why an app with no launcher activity keeps
+  the uid fallback.
 - **Android read IPv4 addresses in the wrong byte order** (former KI-15, `ToDos.md` item 18) — fixed
   for v1.0.5 (unreleased): `PacketUtil.ToAddress` is now the only conversion from a header's
   network-order value to an `IPAddress`, and the relay target, the QUIC decision, app attribution and
