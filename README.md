@@ -176,8 +176,8 @@ x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime
 - If SLE is force-killed while capturing on Windows, the system proxy stays pointed at the (now
   closed) local port until the app is opened again; the next launch restores your previous proxy
   settings itself and says so in the status line.
-- The Android capture path has only been exercised on hardware manually; the Windows ARM64 build is
-  packaged but untested on an ARM64 machine.
+- The Android capture path has been exercised on hardware manually and on an API 34 emulator; the
+  Windows ARM64 build is packaged but untested on an ARM64 machine.
 
 Each of these, plus the open defects and unverified paths, is tracked with its status in
 [`KnownIssues.md`](KnownIssues.md).

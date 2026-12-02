@@ -309,8 +309,15 @@ A change counts as done when the affected check was actually run and its output 
   that stopping the capture closes it.
 - Windows app check: launch `Sle.App.exe`, confirm the process stays alive with window title
   `Streaming Link Extractor`, then close it.
-- Android runtime is **unverified here** (no device or emulator attached): the VPN flow, uid lookup
-  and CSV write path have only been compiled, never exercised on hardware. Say exactly that.
+- Android emulator check: boot a headless AVD (`system-images;android-34;default;x86_64`, WHPX),
+  install the APK, accept the VPN prompt, press Start, and drive a request into the tunnel from a
+  second app that logs its own result. Assert the CSV rows for a non-palindromic destination, that
+  the client received bytes only that destination could have sent (a unique body from a host server
+  the test controls, reached as `10.0.2.2`), and that `package_or_process` holds the requesting app's
+  own uid — that uid only resolves if `getConnectionOwnerUid` was queried with the addresses the
+  packet actually named. On API 34 the label comes back as `uid <n>` (`KnownIssues.md` KI-16), so
+  assert the uid, not the name. A physical phone or TV still cannot be attached here, so hardware
+  runtime stays unverified: say exactly that.
 - Never report "works" for something only compiled.
 
 Shell mechanics on this machine: Git Bash; Android SDK at `%LOCALAPPDATA%\Android\Sdk`; prefix paths

@@ -134,6 +134,19 @@ is full (`MaxFlows` = 4096) a new `SYN` is not tracked at all and goes unanswere
 connection stalls instead of being captured. Memory stays bounded, but the stale entries come out of
 the capture budget on a long run.
 
+### KI-16 — Android rows name a uid instead of the application
+**Status:** Open · **Area:** Android · tracked as `ToDos.md` item 19
+
+The `application` column reads `uid <n>` and `package_or_process` reads `uid:<n>` for every captured
+row on Android 11+. The flow itself is attributed correctly — `getConnectionOwnerUid` returns the
+real owning uid — but `PackageManager.getPackagesForUid` is filtered for a caller that targets API 30+
+and declares neither a `<queries>` element nor `QUERY_ALL_PACKAGES`, so `AndroidAppResolver.LookupPackage`
+finds no package and falls back to the uid. Seen on an API 34 emulator: a request from a test app
+(uid 10145) was recorded as `uid 10145` rather than its label.
+
+**Workaround:** none in-app. `package_or_process` still identifies the application by uid
+(`adb shell pm list packages --uid <n>`).
+
 ---
 
 ## Windows
@@ -191,8 +204,11 @@ green build as proof of behaviour (`AGENTS.md` §7).
   `10.8.0.2` is relayed and dialled as `10.8.0.2`, not `2.0.8.10`, and the attribution tuple carries
   the addresses the header named. Proven with the `%TEMP%` tunnel harness, which now builds its
   packets from real octets in network order: with the old conversion restored the relay, decrypted
-  origin and attribution checks fail, and with the fix all 21 pass. A device run that records a row
-  from a non-palindromic host is still outstanding and is covered by the verification note below.
+  origin and attribution checks fail, and with the fix all 21 pass. Confirmed on an API 34 x86_64
+  emulator for v1.0.5: requests to `10.0.2.2:8099` and `104.20.23.154` were relayed to those exact
+  addresses (the client received a 9-byte body only the first of them serves), and
+  `getConnectionOwnerUid` returned the requesting app's own uid for both flows. Physical hardware —
+  a phone or a TV box — has still not run it.
 - **A force-killed capture left the system proxy pointed at a dead port** (former `ToDos.md` item 2) —
   fixed in commit `f55ac3b`: the next launch calls `SystemProxyConfig.TryRecover`,
   which puts `ProxyEnable`/`ProxyServer`/`ProxyOverride` back whenever the registry still holds the

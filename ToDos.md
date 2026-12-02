@@ -36,7 +36,18 @@ runs it.
 
 - GitHub Actions: build both TFMs on push to `main`, run the tests, run the release script on tags,
   and attach its output to the release.
-- Done when: a tag build fails for a single-ABI APK or a missing Windows architecture.
+-   Done when: a tag build fails for a single-ABI APK or a missing Windows architecture.
+
+### 19. Android: record the application label, not its uid
+`PackageManager.getPackagesForUid` is filtered for a targetSdk 30+ caller (`KnownIssues.md` KI-16), so
+every Android row currently carries `uid <n>` where the CSV contract promises the app name.
+
+- Declare `QUERY_ALL_PACKAGES` (this build is sideloaded, so Play's approval process for that
+  permission does not apply) or a `<queries>` block that covers launcher activities; the existing uid
+  label cache stays as it is.
+- Done when: a capture on the emulator or a device shows the requesting app's label in `application`
+  and its package in `package_or_process`, and the uid fallback still appears when lookup genuinely
+  fails.
 
 ---
 
