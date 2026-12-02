@@ -51,6 +51,9 @@ internal sealed class VpnTunnel
     /// <summary>Upper bound on relayed UDP endpoints, and how long an idle one stays open.</summary>
     private const int MaxUdpFlows = 512;
 
+    /// <summary>The resolver address the VPN builder advertises; queries to it are the tunnel's own.</summary>
+    private const uint TunnelDnsAddress = 0x0A080002;
+
     /// <summary>Bound on cached QUIC decisions; past it the lookup runs per datagram.</summary>
     private const int MaxQuicDecisions = 4096;
 
@@ -248,7 +251,7 @@ internal sealed class VpnTunnel
         UdpFlow flow;
         try
         {
-            flow = new UdpFlow(this, key, srcIp, dstIp, srcPort, dstPort, SelectResolver(dstIp, dstPort));
+            flow = new UdpFlow(this, key, srcIp, dstIp, srcPort, dstPort, RelayTarget(dstIp, dstPort));
         }
         catch (Exception ex)
         {
@@ -311,14 +314,20 @@ internal sealed class VpnTunnel
         return freed;
     }
 
-    private IPAddress SelectResolver(uint dstIp, int dstPort)
+    /// <summary>
+    /// The address one datagram is relayed to. Only DNS is re-targeted: a query aimed at a private
+    /// resolver (the tunnel's own 10.8.0.2, a router, 0.0.0.0) goes to the physical resolver, because
+    /// a private resolver is not reachable from inside the tunnel. Everything else keeps the
+    /// destination and the port the application named — sending QUIC, a game's UDP or a voice call to
+    /// the resolver's address on that same port would never reach the server it is talking to.
+    /// </summary>
+    private IPAddress RelayTarget(uint dstIp, int dstPort)
     {
-        // Queries sent straight to a public resolver keep their own destination.
-        if (dstPort == 53 && dstIp != 0 && dstIp != 0x0A080002)
-        {
-            var direct = new IPAddress(BitConverter.GetBytes(dstIp));
-            if (!IsPrivate(direct)) return direct;
-        }
+        var destination = new IPAddress(BitConverter.GetBytes(dstIp));
+
+        // A query sent straight to a public resolver keeps its own destination.
+        if (dstPort != 53 || (dstIp != 0 && dstIp != TunnelDnsAddress && !IsPrivate(destination)))
+            return destination;
 
         return _resolvers[0];
     }
@@ -1015,6 +1024,11 @@ internal sealed class VpnTunnel
                     _owner._log("decrypt: " + Package + " cannot speak HTTP/2 and " + sni +
                                 " requires it");
                     EmitTls(sni);
+
+                    // Close the application's flow rather than leave it parked: the Windows path
+                    // closes the socket here, and an app waiting on a reply must see the same end.
+                    SendPacket(PacketUtil.FlagFin | PacketUtil.FlagAck, ReadOnlySpan<byte>.Empty);
+
                     clientTls.Dispose();
                     Close();
                     return;

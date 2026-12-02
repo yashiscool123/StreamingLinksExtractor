@@ -134,6 +134,22 @@ is full (`MaxFlows` = 4096) a new `SYN` is not tracked at all and goes unanswere
 connection stalls instead of being captured. Memory stays bounded, but the stale entries come out of
 the capture budget on a long run.
 
+### KI-15 — IPv4 addresses are converted with the wrong byte order
+**Status:** Open · **Area:** Android · tracked as `ToDos.md` item 18 · visible effect needs one device run
+
+`VpnTunnel` reads a packet's addresses with `PacketUtil.ReadU32`, which is big-endian (network
+order), and then builds the dialled address with `new IPAddress(BitConverter.GetBytes(value))` +
+the `IPAddress(byte[])` constructor, which expects network order and therefore gets the bytes
+reversed: a real header naming `10.8.0.2` yields `2.0.8.10`. The same conversion feeds
+`AndroidAppResolver` and the TLS origin connect. DNS still resolves because a query to a private
+resolver is re-targeted to a resolver `IPAddress` built from real bytes, and palindromic addresses
+(`8.8.8.8`, `127.0.0.1`, `1.1.1.1`) survive by accident, which is why it has not shown up as a total
+failure.
+
+The `%TEMP%` tunnel harness cannot see it: it builds packets with `PacketUtil.BuildUdp/BuildTcp` from
+the same little-endian value the tunnel expects back, so the write and the read cancel out and both
+sides of the test agree.
+
 ---
 
 ## Windows

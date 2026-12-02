@@ -40,6 +40,21 @@ runs it.
 
 ---
 
+### 18. Android: convert IPv4 addresses in one place, in network order
+`VpnTunnel`/`TcpFlow` read an address as a network-order `uint` (big-endian) and then rebuild it with
+`BitConverter.GetBytes` + `IPAddress(byte[])`, which expects network order and gets it reversed —
+`10.8.0.2` becomes `2.0.8.10`. DNS survives through the resolver `IPAddress` and palindromic hosts
+survive by accident, so this has to be closed before any non-palindromic destination is trusted.
+
+- One helper for the conversion, used by `RelayTarget`, the QUIC decision, app attribution and
+  `ConnectOriginAsync`.
+- Spell the harness constants as real octets (`BinaryPrimitives.ReadUInt32BigEndian(addr.GetAddressBytes())`)
+  so its packets are byte-for-byte what a device produces, and keep every tunnel check green.
+- Done when: the tunnel harness passes with network-order packets and a device run records a row from
+  a non-palindromic host (`KnownIssues.md` KI-15).
+
+---
+
 ## v1.2 — Usable at scale (P1)
 
 ### 6. Filter and copy in the live list

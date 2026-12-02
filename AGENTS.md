@@ -280,12 +280,18 @@ A change counts as done when the affected check was actually run and its output 
   It also runs that path against a real Kestrel origin that offers h2 only: the tunnel offers ALPN on
   both legs, an HPACK-encoded request becomes a row with its exact path, query, user agent and host
   attributed to the selected package, and the origin's reply comes back through the decrypted tunnel
-  — the Android h2 wiring, which no device test can reach here.
+  — the Android h2 wiring, which no device test can reach here. A client that offers only HTTP/1.1
+  to that same h2-only origin is covered as the mirror of the Windows check: the origin never
+  receives its request, the only row is the host row with no invented path, and the tunnel closes
+  the client instead of handing it a reply it cannot parse.
 -   Android QUIC-fallback check: the same `%TEMP%` tunnel harness arms decryption for one package with
   the switch on and asserts that a UDP 443 datagram from that package is dropped (nothing relayed, a
   status line naming the package) while the same datagram from an unselected package, a datagram on
   another port, and every datagram with the switch off are still relayed; then a TCP SYN from the
-  selected package still gets its SYN-ACK, which is the fallback path the drop exists to cause.
+  selected package still gets its SYN-ACK, which is the fallback path the drop exists to cause. It
+  also checks the relay's own destination: a datagram that is not DNS reaches the address and port
+  it named even when that address is not the resolver, while a DNS query aimed at a private address
+  is still carried to the physical resolver.
 - Android IPTV click-path check: the same `%TEMP%` tunnel harness plays an SFVIPPlayer-style Stalker
   client against a local portal and asserts that every URL on the click path becomes its own row —
   the portal handshake, profile, genre and channel-list calls, the `create_link` that carries the
