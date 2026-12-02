@@ -134,7 +134,7 @@ build-tools/platforms, and **JDK 21** (`Directory.Build.props` points at
 
 ```bash
 # universal release: one APK with every supported ABI + one Windows package for x64 and ARM64
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.0.4 -VersionCode 5
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.0.5 -VersionCode 6
 
 # day-to-day builds
 dotnet build src/Sle.App/Sle.App.csproj -f net11.0-android

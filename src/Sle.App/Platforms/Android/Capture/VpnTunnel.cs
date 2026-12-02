@@ -51,7 +51,11 @@ internal sealed class VpnTunnel
     /// <summary>Upper bound on relayed UDP endpoints, and how long an idle one stays open.</summary>
     private const int MaxUdpFlows = 512;
 
-    /// <summary>The resolver address the VPN builder advertises; queries to it are the tunnel's own.</summary>
+    /// <summary>
+    /// The resolver address the VPN builder advertises; queries to it are the tunnel's own. It is
+    /// written in network order (10.8.0.2 is <c>0x0A080002</c>), the encoding <see cref="PacketUtil.ReadU32"/>
+    /// returns for a header, so it can be compared with a destination read from a packet.
+    /// </summary>
     private const uint TunnelDnsAddress = 0x0A080002;
 
     /// <summary>Bound on cached QUIC decisions; past it the lookup runs per datagram.</summary>
@@ -192,8 +196,8 @@ internal sealed class VpnTunnel
             _flows[key] = flow;
 
             var app = AndroidAppResolver.Resolve(
-                new IPAddress(BitConverter.GetBytes(srcIp)), srcPort,
-                new IPAddress(BitConverter.GetBytes(dstIp)), dstPort);
+                PacketUtil.ToAddress(srcIp), srcPort,
+                PacketUtil.ToAddress(dstIp), dstPort);
             flow.Application = app.App;
             flow.Package = app.Package;
             flow.EnableInterception(_tlsOptions);
@@ -284,8 +288,8 @@ internal sealed class VpnTunnel
         if (_quicDecisions.TryGetValue(key, out var cached)) return cached;
 
         var app = AndroidAppResolver.Resolve(
-            new IPAddress(BitConverter.GetBytes(srcIp)), srcPort,
-            new IPAddress(BitConverter.GetBytes(dstIp)), dstPort, protocol: 17);
+            PacketUtil.ToAddress(srcIp), srcPort,
+            PacketUtil.ToAddress(dstIp), dstPort, protocol: 17);
 
         var drop = options.Packages.Contains(app.Package);
 
@@ -323,7 +327,7 @@ internal sealed class VpnTunnel
     /// </summary>
     private IPAddress RelayTarget(uint dstIp, int dstPort)
     {
-        var destination = new IPAddress(BitConverter.GetBytes(dstIp));
+        var destination = PacketUtil.ToAddress(dstIp);
 
         // A query sent straight to a public resolver keeps its own destination.
         if (dstPort != 53 || (dstIp != 0 && dstIp != TunnelDnsAddress && !IsPrivate(destination)))
@@ -436,7 +440,7 @@ internal sealed class VpnTunnel
                     if (!_owner._protect(socket.Handle.ToInt32()))
                         throw new InvalidOperationException("protect() failed for the destination socket");
 
-                    var address = new IPAddress(BitConverter.GetBytes(_serverIp));
+                    var address = PacketUtil.ToAddress(_serverIp);
                     await socket.ConnectAsync(new IPEndPoint(address, _serverPort));
 
                     NetworkStream stream;
@@ -884,7 +888,7 @@ internal sealed class VpnTunnel
 
             try
             {
-                var address = new IPAddress(BitConverter.GetBytes(_serverIp));
+                var address = PacketUtil.ToAddress(_serverIp);
                 await socket.ConnectAsync(address, _serverPort);
                 socket.NoDelay = true;
 

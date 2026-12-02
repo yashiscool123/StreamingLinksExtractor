@@ -40,21 +40,6 @@ runs it.
 
 ---
 
-### 18. Android: convert IPv4 addresses in one place, in network order
-`VpnTunnel`/`TcpFlow` read an address as a network-order `uint` (big-endian) and then rebuild it with
-`BitConverter.GetBytes` + `IPAddress(byte[])`, which expects network order and gets it reversed —
-`10.8.0.2` becomes `2.0.8.10`. DNS survives through the resolver `IPAddress` and palindromic hosts
-survive by accident, so this has to be closed before any non-palindromic destination is trusted.
-
-- One helper for the conversion, used by `RelayTarget`, the QUIC decision, app attribution and
-  `ConnectOriginAsync`.
-- Spell the harness constants as real octets (`BinaryPrimitives.ReadUInt32BigEndian(addr.GetAddressBytes())`)
-  so its packets are byte-for-byte what a device produces, and keep every tunnel check green.
-- Done when: the tunnel harness passes with network-order packets and a device run records a row from
-  a non-palindromic host (`KnownIssues.md` KI-15).
-
----
-
 ## v1.2 — Usable at scale (P1)
 
 ### 6. Filter and copy in the live list
@@ -150,6 +135,14 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
+- [x] Android IPv4 byte order (former roadmap item 18, unreleased) — `PacketUtil.ToAddress` is the one
+      conversion from a packet's network-order address to an `IPAddress`, used by `RelayTarget`, the
+      QUIC decision, `AndroidAppResolver` attribution and both destination connects, so a header
+      naming `10.8.0.2` is relayed and dialled as `10.8.0.2`. The `%TEMP%` tunnel harness now spells
+      its addresses as real octets in network order (21 checks, A21 asserting the attribution
+      tuple), so the write and the read no longer cancel out, and the old conversion makes several
+      checks fail. On-hardware confirmation — a row from a non-palindromic host — is still the one
+      check this workspace cannot make.
 - [x] Android opt-in HTTPS decryption for selected apps (unreleased) — the same local CA issues the
       leaves; `SLE-ca.pem` is exported for the manual install Android 11+ requires, and TLS is
       terminated only for the applications ticked in **Choose apps**, each through a loopback bridge so

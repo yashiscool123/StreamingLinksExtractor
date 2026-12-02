@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Net;
 
 namespace Sle.App.Capture;
 
@@ -19,6 +20,22 @@ internal static class PacketUtil
 
     public static uint ReadU32(ReadOnlySpan<byte> b, int offset) =>
         BinaryPrimitives.ReadUInt32BigEndian(b.Slice(offset, 4));
+
+    /// <summary>
+    /// The one place a packet's address becomes an <see cref="IPAddress"/>.
+    ///
+    /// <see cref="ReadU32"/> returns the network-order value a header holds, and the
+    /// <see cref="IPAddress(byte[])"/> constructor reads its four bytes in that same order, so the
+    /// value is written back big-endian. <see cref="BitConverter.GetBytes(uint)"/> would follow the
+    /// machine's own byte order instead and reverse the address: a header naming 10.8.0.2 would be
+    /// dialled as 2.0.8.10, which only palindromic addresses survive.
+    /// </summary>
+    public static IPAddress ToAddress(uint networkOrder)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, networkOrder);
+        return new IPAddress(bytes);
+    }
 
     public static void WriteU16(Span<byte> b, int offset, int value) =>
         BinaryPrimitives.WriteUInt16BigEndian(b.Slice(offset, 2), (ushort)value);

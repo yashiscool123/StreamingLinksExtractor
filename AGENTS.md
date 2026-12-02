@@ -291,7 +291,11 @@ A change counts as done when the affected check was actually run and its output 
   selected package still gets its SYN-ACK, which is the fallback path the drop exists to cause. It
   also checks the relay's own destination: a datagram that is not DNS reaches the address and port
   it named even when that address is not the resolver, while a DNS query aimed at a private address
-  is still carried to the physical resolver.
+  is still carried to the physical resolver. Every packet it builds carries real octets in network
+  order (`BinaryPrimitives.ReadUInt32BigEndian` over the parsed address), which is what a device's
+  header holds, so a conversion that reversed an address can no longer cancel itself out between the
+  write and the read; a TCP SYN is also asserted to reach attribution as the client and destination
+  the header named.
 - Android IPTV click-path check: the same `%TEMP%` tunnel harness plays an SFVIPPlayer-style Stalker
   client against a local portal and asserts that every URL on the click path becomes its own row —
   the portal handshake, profile, genre and channel-list calls, the `create_link` that carries the

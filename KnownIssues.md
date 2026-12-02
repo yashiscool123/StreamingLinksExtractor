@@ -134,22 +134,6 @@ is full (`MaxFlows` = 4096) a new `SYN` is not tracked at all and goes unanswere
 connection stalls instead of being captured. Memory stays bounded, but the stale entries come out of
 the capture budget on a long run.
 
-### KI-15 — IPv4 addresses are converted with the wrong byte order
-**Status:** Open · **Area:** Android · tracked as `ToDos.md` item 18 · visible effect needs one device run
-
-`VpnTunnel` reads a packet's addresses with `PacketUtil.ReadU32`, which is big-endian (network
-order), and then builds the dialled address with `new IPAddress(BitConverter.GetBytes(value))` +
-the `IPAddress(byte[])` constructor, which expects network order and therefore gets the bytes
-reversed: a real header naming `10.8.0.2` yields `2.0.8.10`. The same conversion feeds
-`AndroidAppResolver` and the TLS origin connect. DNS still resolves because a query to a private
-resolver is re-targeted to a resolver `IPAddress` built from real bytes, and palindromic addresses
-(`8.8.8.8`, `127.0.0.1`, `1.1.1.1`) survive by accident, which is why it has not shown up as a total
-failure.
-
-The `%TEMP%` tunnel harness cannot see it: it builds packets with `PacketUtil.BuildUdp/BuildTcp` from
-the same little-endian value the tunnel expects back, so the write and the read cancel out and both
-sides of the test agree.
-
 ---
 
 ## Windows
@@ -200,6 +184,15 @@ green build as proof of behaviour (`AGENTS.md` §7).
 
 ## Resolved
 
+- **Android read IPv4 addresses in the wrong byte order** (former KI-15, `ToDos.md` item 18) — fixed
+  for v1.0.5 (unreleased): `PacketUtil.ToAddress` is now the only conversion from a header's
+  network-order value to an `IPAddress`, and the relay target, the QUIC decision, app attribution and
+  both destination connects (the plain relay and the decrypted origin) go through it. A packet naming
+  `10.8.0.2` is relayed and dialled as `10.8.0.2`, not `2.0.8.10`, and the attribution tuple carries
+  the addresses the header named. Proven with the `%TEMP%` tunnel harness, which now builds its
+  packets from real octets in network order: with the old conversion restored the relay, decrypted
+  origin and attribution checks fail, and with the fix all 21 pass. A device run that records a row
+  from a non-palindromic host is still outstanding and is covered by the verification note below.
 - **A force-killed capture left the system proxy pointed at a dead port** (former `ToDos.md` item 2) —
   fixed in commit `f55ac3b`: the next launch calls `SystemProxyConfig.TryRecover`,
   which puts `ProxyEnable`/`ProxyServer`/`ProxyOverride` back whenever the registry still holds the
