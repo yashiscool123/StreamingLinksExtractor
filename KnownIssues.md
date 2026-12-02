@@ -177,9 +177,12 @@ green build as proof of behaviour (`AGENTS.md` §7).
   row, real-app label attribution and the uid fallback, `Z` timestamps matching UTC, `<redacted>`
   credentials with the option off, no `.requests.log` with the log off, capture surviving a 30 s
   screen timeout with the keyguard up, and a refused `POST_NOTIFICATIONS` still capturing with the
-  notification suppressed. Still unverified there: tapping the notification's **STOP** (the action is
-  registered, but HyperOS's shade exposes no tappable action node to adb), TLS decryption on hardware
-  (needs the PEM installed by hand), the VPN-revoke path, and every Android TV device.
+  notification suppressed. The SAF picker was exercised there as well — `Documents/SLETest` chosen in
+  DocumentsUI, the CSV and its live rows written into it, the choice surviving a force-stop and
+  relaunch, and nothing appended after Stop — and the notification's **STOP** was confirmed by a hand
+  tap (adb cannot reach it: HyperOS's shade exposes no tappable action node), leaving no service
+  record, no `tun0` and no notification. Still unverified on hardware: TLS decryption (needs the PEM
+  installed by hand), the VPN-revoke path, and every Android TV device.
 - **Windows capture is verified by harness, not by a real player.** The engine is driven over a raw
   loopback socket against local origins; no third-party streaming app has been captured on this
   machine through the proxy.

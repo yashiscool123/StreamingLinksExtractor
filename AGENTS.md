@@ -346,10 +346,16 @@ A change counts as done when the affected check was actually run and its output 
   `uid:<n>` for an app `<queries>` cannot see, `Z` timestamps, capture across a 30 s screen timeout
   with the keyguard up, `<redacted>` credentials with the option off, no `SLE_*.requests.log` while
   the log option is off, and a refused `POST_NOTIFICATIONS` still capturing with the notification
-  suppressed. Two things that pass cannot settle: tapping the notification's **STOP** (the action is
-  in `dumpsys notification`, but HyperOS exposes no tappable action node in its shade, so only a
-  human tap reaches it) and TLS decryption for a selected app, which needs the PEM installed by hand.
-  Android TV hardware and the VPN-revoke path also stay unverified. Say exactly that.
+  suppressed. The SAF folder choice was exercised on that phone too: `Documents/SLETest` picked in
+  DocumentsUI (`Show roots` → internal storage → folder → `USE THIS FOLDER` → `ALLOW`), the CSV and
+  its live rows written there (`SLE_20261202_163743.csv`, a Chrome row plus other apps'), the choice
+  surviving a force-stop and relaunch, and no row appended after Stop. Note that a picker cannot
+  return the `Download` root itself — Android answers "Can't use this folder" — so the only way back
+  to the default folder is clearing the app's settings. The notification's **STOP** cannot be reached
+  by adb here (the shade exposes no tappable action node while the action is present in `dumpsys
+  notification`), so it is confirmed by a hand tap: service record, `tun0` and the notification all
+  disappear and the CSV is finalised. Still unsettled: TLS decryption for a selected app (needs the
+  PEM installed by hand), the VPN-revoke path, and Android TV hardware. Say exactly that.
 - Never report "works" for something only compiled.
 
 Shell mechanics on this machine: Git Bash; Android SDK at `%LOCALAPPDATA%\Android\Sdk`; prefix paths
