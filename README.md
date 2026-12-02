@@ -8,7 +8,7 @@ timestamped CSV in the folder you choose.
 Start  →  play something in another app  →  Stop
 ```
 
-Current release: **[v1.0.4](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.4)**
+Current release: **[v1.0.5](https://github.com/yashiscool123/StreamingLinksExtractor/releases/tag/v1.0.5)**
 · Planned work: [`ToDos.md`](ToDos.md) · Known issues: [`KnownIssues.md`](KnownIssues.md)
 
 ## Install
@@ -16,17 +16,17 @@ Current release: **[v1.0.4](https://github.com/yashiscool123/StreamingLinksExtra
 Every release is universal — one Android APK for armv7/arm64/x64 and one Windows package for
 x64 + ARM64.
 
-**Android (phone or TV)** — sideload `SLE-1.0.4-android-universal.apk`:
+**Android (phone or TV)** — sideload `SLE-1.0.5-android-universal.apk`:
 
 ```bash
-adb install -r SLE-1.0.4-android-universal.apk
+adb install -r SLE-1.0.5-android-universal.apk
 ```
 
 Or copy the APK to the device and open it (allow "install unknown apps" for the file manager).
 Android 7.0 (API 24) or newer. The APK is currently signed with the Android debug key, so a future
 keystore-signed build needs an uninstall first.
 
-**Windows 10 1809 / 11** — unzip `SLE-1.0.4-windows-universal.zip` and run `Start SLE.cmd`. The
+**Windows 10 1809 / 11** — unzip `SLE-1.0.5-windows-universal.zip` and run `Start SLE.cmd`. The
 launcher picks the native ARM64 build when present and falls back to x64. Both builds are
 self-contained; no .NET or Windows App SDK install is required.
 
