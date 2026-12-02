@@ -133,13 +133,13 @@ These are deliberate product boundaries, restated from `AGENTS.md` §15 — do n
 
 ## Shipped
 
-- [x] Android 13+ notification permission (KI-17, v1.0.7 unreleased) — Start requests
+- [x] Android 13+ notification permission (KI-17, v1.0.8) — Start requests
       `POST_NOTIFICATIONS` on API 33+ and `MainActivity` resolves the answer, so the ongoing
       notification and its Stop action appear; a refusal still starts capture. Proven on the API 34
       x86_64 emulator with a clean install: the prompt appears, allowing it records the notification
       at `importance=2`, and **STOP** in the shade ends the service; denying it leaves capture
       running and the app's Stop button still works.
-- [x] CSV `timestamp_utc` in real UTC (KI-18, v1.0.7 unreleased) — `CsvLogWriter` no longer converts
+- [x] CSV `timestamp_utc` in real UTC (KI-18, v1.0.8) — `CsvLogWriter` no longer converts
       the captured instant to local time, so the column holds ISO 8601 UTC with a `Z` suffix instead
       of an offset such as `+05:30`. Proven on the API 34 emulator: every row ends in `Z` and the
       first instant matched real UTC within seconds.

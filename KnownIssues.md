@@ -196,8 +196,7 @@ green build as proof of behaviour (`AGENTS.md` §7).
 
 ## Resolved
 
-- **KI-17 — Android 13+ hid the capture notification and its Stop action** — fixed for v1.0.7
-  (unreleased): `POST_NOTIFICATIONS` was declared but never requested, so a fresh install left the
+- **KI-17 — Android 13+ hid the capture notification and its Stop action** — fixed in v1.0.8: `POST_NOTIFICATIONS` was declared but never requested, so a fresh install left the
   channel at `importance=NONE` and the only Stop outside the app window was unreachable.
   `AndroidVpnEngine.StartAsync` now asks for the permission on API 33+ and `MainActivity` resolves the
   answer; a refusal still starts capture, it only leaves the notification hidden. Proven on the
@@ -206,7 +205,7 @@ green build as proof of behaviour (`AGENTS.md` §7).
   result records `importance=2`, and tapping **STOP** in the shade ended the service (`SleVpnService`
   gone, `tun0` gone). Declining the prompt left capture running with no notification, and the app's
   Stop button still closed it.
-- **KI-18 — `timestamp_utc` carried local time** — fixed for v1.0.7 (unreleased): `CsvLogWriter`
+- **KI-18 — `timestamp_utc` carried local time** — fixed in v1.0.8: `CsvLogWriter`
   formatted `TimestampUtc.ToLocalTime()`, so a device set to `Asia/Calcutta` wrote
   `2026-12-02T14:36:43.244+05:30` under a column named `timestamp_utc`. It now writes the UTC instant
   with a `Z` suffix (`2026-12-02T09:18:28.498Z`). Proven on the API 34 emulator: every row of the
@@ -214,7 +213,7 @@ green build as proof of behaviour (`AGENTS.md` §7).
   the file was read.
 
 - **Android rows named a uid instead of the application** (former KI-16, `ToDos.md` item 19) — fixed
-  for v1.0.6 (unreleased): `AndroidManifest.xml` now declares `<queries>` intents for
+  in v1.0.8: `AndroidManifest.xml` now declares `<queries>` intents for
   `MAIN`/`LAUNCHER` and `MAIN`/`LEANBACK_LAUNCHER`, so `PackageManager.getPackagesForUid` returns the
   owning package for a `targetSdk` 37 caller instead of an empty list, and
   `AndroidAppResolver.LookupPackage` fills `application` with the app label and `package_or_process`
