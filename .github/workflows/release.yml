@@ -1,0 +1,195 @@
+name: Release
+
+# Builds the universal artifacts and attaches them to the tag's release.
+#
+# Why this exists: until 1.0.8 every release was produced by running
+# scripts/build-release.ps1 on one Windows machine and uploading the two files by
+# hand, so a pushed tag produced nothing. A tag now produces the APK and the
+# Windows zip on a clean hosted runner, using the same script and the same ABI
+# checks, and the artifacts are attached to the release for that tag.
+#
+# The tag is a contract: it must equal <ApplicationDisplayVersion> in
+# src/Sle.App/Sle.App.csproj, and versionCode comes from <ApplicationVersion>
+# (AGENTS.md section 16: bump the patch version and versionCode + 1 before
+# tagging). A mismatch fails the run instead of publishing mislabelled binaries.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build, e.g. v1.0.9 (checks out the default branch)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  universal:
+    name: Universal APK + Windows package
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      # java is needed by the Android toolchain only; the runner's JAVA_HOME is
+      # JDK 17/21, which the Android build accepts (JDK 26 is what it rejects).
+      - name: Install MAUI + Android workloads
+        shell: pwsh
+        run: |
+          dotnet workload install android maui-windows
+          if ($LASTEXITCODE -ne 0) { throw "dotnet workload install failed with $LASTEXITCODE" }
+          dotnet workload list
+
+      - name: Check the tag against the project version
+        id: ver
+        shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:REQUESTED_TAG) { $env:REQUESTED_TAG } else { "${{ github.ref_name }}" }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "tag '$tag' is not v<major>.<minor>.<patch>"
+          }
+          $version = $tag.Substring(1)
+
+          [xml]$proj = Get-Content -Raw src/Sle.App/Sle.App.csproj
+          $group = $proj.Project.PropertyGroup | Where-Object { $_.ApplicationDisplayVersion } | Select-Object -First 1
+          if (-not $group) { throw "ApplicationDisplayVersion not found in src/Sle.App/Sle.App.csproj" }
+
+          $display = "$($group.ApplicationDisplayVersion)".Trim()
+          $code = "$($group.ApplicationVersion)".Trim()
+          if ($display -ne $version) {
+            throw "tag $tag does not match ApplicationDisplayVersion '$display' - bump the csproj and versionCode first (AGENTS.md section 16)"
+          }
+          if ($code -notmatch '^\d+$') { throw "ApplicationVersion (versionCode) is not numeric: '$code'" }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "versioncode=$code" >> $env:GITHUB_OUTPUT
+          Write-Host "tag $tag -> version $version, versionCode $code"
+
+      # The project compiles against API 37 (platformBuildVersionCode 37 in the
+      # APK). Runner images lag, so ask the SDK manager for what the build needs
+      # and fail loudly if the catalogue no longer offers it.
+      - name: Ensure the Android platform and build tools
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { throw "ANDROID_HOME / ANDROID_SDK_ROOT is not set on this runner" }
+
+          $sdkmanager = Join-Path $sdk "cmdline-tools/latest/bin/sdkmanager.bat"
+          if (-not (Test-Path $sdkmanager)) {
+            $found = Get-ChildItem -Path "$sdk/cmdline-tools" -Recurse -Filter sdkmanager.bat -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($found) { $sdkmanager = $found.FullName }
+          }
+          if (-not (Test-Path $sdkmanager)) { throw "sdkmanager not found under $sdk" }
+
+          $catalogue = (& $sdkmanager --list 2>&1 | Out-String)
+          $platform = @('platforms;android-37.1', 'platforms;android-37') |
+            Where-Object { $catalogue -match [regex]::Escape($_) } |
+            Select-Object -First 1
+          if (-not $platform) { throw "no android-37 platform in the SDK manager catalogue; update this workflow" }
+          if ($catalogue -notmatch [regex]::Escape('build-tools;36.0.0')) {
+            throw "build-tools;36.0.0 is not in the SDK manager catalogue"
+          }
+
+          Write-Host "installing $platform, build-tools;36.0.0"
+          "y`ny`ny`ny`ny`n" | & $sdkmanager --install $platform 'build-tools;36.0.0'
+          if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with $LASTEXITCODE" }
+          Get-ChildItem "$sdk/platforms" | Select-Object -ExpandProperty Name
+
+      - name: Build the universal release
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          VERSIONCODE: ${{ steps.ver.outputs.versioncode }}
+        run: |
+          if (-not $env:JAVA_HOME) { throw "JAVA_HOME is not set on this runner" }
+          # MSBuild reads environment variables as properties, and
+          # Directory.Build.props only fills JavaSdkDirectory when it is empty,
+          # so this replaces the machine-specific JDK path without editing it.
+          $env:JavaSdkDirectory = $env:JAVA_HOME
+          Write-Host "JDK: $env:JavaSdkDirectory"
+          Write-Host "version $env:VERSION, versionCode $env:VERSIONCODE"
+
+          # The script opens the APK, checks its lib/<abi>/ folders against
+          # armeabi-v7a + arm64-v8a + x86_64, publishes both Windows
+          # architectures, and throws when either is not universal.
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 `
+            -Version $env:VERSION -VersionCode ([int]$env:VERSIONCODE)
+          if ($LASTEXITCODE -ne 0) { throw "build-release.ps1 failed with $LASTEXITCODE" }
+
+      - name: Check the artifacts
+        id: artifacts
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $apk = "dist/SLE-$env:VERSION-android-universal.apk"
+          $zip = "dist/SLE-$env:VERSION-windows-universal.zip"
+          foreach ($file in @($apk, $zip)) {
+            if (-not (Test-Path $file)) { throw "missing release artifact: $file" }
+            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $size = [math]::Round((Get-Item $file).Length / 1MB, 1)
+            Write-Host "$file  $size MB  sha256 $hash"
+            "$file.sha256" | ForEach-Object {
+              if (-not (Test-Path $_)) { throw "missing checksum file: $_" }
+            }
+          }
+          Get-ChildItem dist -File | Select-Object Name, Length
+
+      - name: Keep the artifacts on the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: sle-${{ steps.ver.outputs.version }}-universal
+          if-no-files-found: error
+          retention-days: 90
+          path: |
+            dist/SLE-${{ steps.ver.outputs.version }}-android-universal.apk
+            dist/SLE-${{ steps.ver.outputs.version }}-android-universal.apk.sha256
+            dist/SLE-${{ steps.ver.outputs.version }}-windows-universal.zip
+            dist/SLE-${{ steps.ver.outputs.version }}-windows-universal.zip.sha256
+            dist/RELEASE-${{ steps.ver.outputs.version }}.txt
+
+      # Only a real tag push attaches to a release. A manual dispatch builds and
+      # keeps the artifacts on the run, so an existing release's published
+      # binaries are never replaced by a rebuild.
+      - name: Attach the artifacts to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release view $env:TAG --json tagName *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --verify-tag --title "SLE $env:VERSION" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
+
+          # No --clobber on purpose: an asset that is already published carries a
+          # hash in the release body, and replacing it silently would make that
+          # hash a lie. Re-uploading over an existing asset fails instead.
+          gh release upload $env:TAG `
+            "dist/SLE-$env:VERSION-android-universal.apk" `
+            "dist/SLE-$env:VERSION-windows-universal.zip"
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+
+          gh release view $env:TAG --json assets --jq '.assets[] | "\(.name) \(.size) \(.state)"'

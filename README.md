@@ -158,6 +158,17 @@ publishes both Windows architectures, and aborts the release when either is not 
 x86 Android cannot be built on .NET 11: the Android SDK rejects the Mono runtime and ships no
 `android-x86` CoreCLR pack.
 
+### Releases from a tag
+
+Pushing a `v*` tag runs `.github/workflows/release.yml` on `windows-latest`: it checks the tag
+against `ApplicationDisplayVersion` in `src/Sle.App/Sle.App.csproj`, runs the same
+`scripts/build-release.ps1` with that version and the csproj's `versionCode`, keeps the artifacts on
+the run, and attaches the APK and the Windows zip to the release for that tag (creating the release
+with notes generated from the commits if it does not exist yet). A tag whose version does not match
+the csproj fails the run rather than publishing mislabelled binaries — bump the csproj and
+`versionCode` first, as `AGENTS.md` §16 requires. Running the workflow by hand builds the artifacts
+for a given tag and leaves them on the run without touching any published release.
+
 ## Honest limits
 
 - **HTTPS paths need the opt-in decryption.** By default an HTTPS row carries the host and port,
