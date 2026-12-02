@@ -71,7 +71,7 @@ public sealed class CsvLogWriter : IDisposable
 
     private static string Format(CaptureRecord record) =>
         string.Join(',',
-            Csv(record.TimestampUtc.ToLocalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffzzz", CultureInfo.InvariantCulture)),
+            Csv(record.TimestampUtc.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)),
             Csv(record.Application),
             Csv(record.ProcessId),
             Csv(record.Url),

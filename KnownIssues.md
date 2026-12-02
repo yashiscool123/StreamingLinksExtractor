@@ -195,6 +195,12 @@ green build as proof of behaviour (`AGENTS.md` §7).
   result records `importance=2`, and tapping **STOP** in the shade ended the service (`SleVpnService`
   gone, `tun0` gone). Declining the prompt left capture running with no notification, and the app's
   Stop button still closed it.
+- **KI-18 — `timestamp_utc` carried local time** — fixed for v1.0.7 (unreleased): `CsvLogWriter`
+  formatted `TimestampUtc.ToLocalTime()`, so a device set to `Asia/Calcutta` wrote
+  `2026-12-02T14:36:43.244+05:30` under a column named `timestamp_utc`. It now writes the UTC instant
+  with a `Z` suffix (`2026-12-02T09:18:28.498Z`). Proven on the API 34 emulator: every row of the
+  v1.0.7 capture ends in `Z`, and the first row's instant was 17 s behind the host clock's UTC when
+  the file was read.
 
 - **Android rows named a uid instead of the application** (former KI-16, `ToDos.md` item 19) — fixed
   for v1.0.6 (unreleased): `AndroidManifest.xml` now declares `<queries>` intents for

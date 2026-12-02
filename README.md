@@ -51,12 +51,14 @@ Files are named `SLE_yyyyMMdd_HHmmss.csv` (local start time) in the selected fol
 
 ```csv
 timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,user_agent,referer,accept,content_type,range,headers,credentials
-2026-11-30T10:15:02.114+05:30,Netflix,com.netflix.mediaclient,https://ipv4-c001.example.net/,ipv4-c001.example.net,https,GET,1,android-vpn,,,,,,,
-2026-11-30T10:15:04.512+05:30,VLC,org.videolan.vlc,http://cdn.example.org/hls/master.m3u8?token=abc&sig=9f2,cdn.example.org,http,GET,1,android-vpn,ExoPlayerLib/1.4.1,https://example.org/,*/*,,bytes=0-,Host: cdn.example.org | User-Agent: ExoPlayerLib/1.4.1 | Accept: */*,query token=abc | query sig=9f2
+2026-11-30T04:45:02.114Z,Netflix,com.netflix.mediaclient,https://ipv4-c001.example.net/,ipv4-c001.example.net,https,GET,1,android-vpn,,,,,,,
+2026-11-30T04:45:04.512Z,VLC,org.videolan.vlc,http://cdn.example.org/hls/master.m3u8?token=abc&sig=9f2,cdn.example.org,http,GET,1,android-vpn,ExoPlayerLib/1.4.1,https://example.org/,*/*,,bytes=0-,Host: cdn.example.org | User-Agent: ExoPlayerLib/1.4.1 | Accept: */*,query token=abc | query sig=9f2
 ```
 
 - The first nine columns (`timestamp_utc` … `engine`) are the original contract and never move.
   Request-detail columns are appended to the right.
+- `timestamp_utc` is the UTC instant in ISO 8601 with a `Z` suffix (`2026-12-02T09:18:28.498Z`); the
+  live list shows local time, the file never does.
 - Rows are written as they arrive, so a task that is killed still leaves a usable file.
 - **Every captured request gets its own row.** The CSV is not deduplicated: a segment requested 200
   times produces 200 rows, each with its own timestamp and its own request headers. The in-memory

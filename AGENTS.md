@@ -49,7 +49,8 @@ One repo, one solution, one UI — two native capture engines:
 - **Columns** (order fixed, see `CsvLogWriter.Header`):
   `timestamp_utc, application, package_or_process, url, host, scheme, method, hits, engine`, then the
   request-detail columns `user_agent, referer, accept, content_type, range, headers, credentials`.
-  The original nine never move; new detail columns are appended to the right.
+  The original nine never move; new detail columns are appended to the right. `timestamp_utc` is the
+  UTC instant in ISO 8601 with a `Z` suffix (`2026-12-02T09:18:28.498Z`), never local time.
 - `headers` holds every request header as `Name: value | Name: value`. Credential-bearing values are
   written as `<redacted>` unless the user enabled **Capture credentials** (default off, persisted in
   `sle.settings.json`), which also fills `credentials` with authorization, cookie, URL user info and
