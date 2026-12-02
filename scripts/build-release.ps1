@@ -18,8 +18,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.0.3",
-    [int]$VersionCode = 4,
+    [string]$Version = "1.0.4",
+    [int]$VersionCode = 5,
     [switch]$SkipAndroid,
     [switch]$SkipWindows
 )
