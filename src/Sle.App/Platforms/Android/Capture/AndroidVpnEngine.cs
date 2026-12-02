@@ -9,6 +9,10 @@ namespace Sle.App.Capture;
 /// <summary>Starts and stops <see cref="SleVpnService"/>, including the system VPN consent prompt.</summary>
 public sealed class AndroidVpnEngine : ICaptureEngine
 {
+    // Spelled as a string because the Manifest.Permission constant is annotated API 33 and the
+    // version check below is invisible to the platform analyzer.
+    private const string PostNotifications = "android.permission.POST_NOTIFICATIONS";
+
     public string Name => "android-vpn";
 
     public bool IsRunning => SleVpnService.IsRunning;
@@ -31,6 +35,24 @@ public sealed class AndroidVpnEngine : ICaptureEngine
             var granted = await tcs.Task;
             if (!granted)
                 throw new InvalidOperationException("VPN permission was not granted.");
+        }
+
+        // Android 13+ hides every notification until POST_NOTIFICATIONS is granted, and the ongoing
+        // notification is the only place the service's Stop action lives. Ask here; a refusal is
+        // reported by the system and must not stop capture from starting.
+        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.Tiramisu &&
+            context.CheckSelfPermission(PostNotifications) !=
+                global::Android.Content.PM.Permission.Granted)
+        {
+            var activity = MainActivity.Current;
+            if (activity is not null)
+            {
+                var permission = new TaskCompletionSource<bool>();
+                MainActivity.NotificationPermission = permission;
+                activity.RequestPermissions(
+                    new[] { PostNotifications }, MainActivity.RequestNotifications);
+                await permission.Task;
+            }
         }
 
         var settings = CaptureHub.Settings;

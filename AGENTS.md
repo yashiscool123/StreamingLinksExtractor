@@ -86,6 +86,10 @@ One repo, one solution, one UI — two native capture engines:
   the `MAIN`/`LAUNCHER` and `MAIN`/`LEANBACK_LAUNCHER` intents, which covers every app that can be
   started on a phone or a TV; `QUERY_ALL_PACKAGES` is deliberately not used. An app with no launcher
   activity still resolves to `uid <n>`.
+- `POST_NOTIFICATIONS` is requested at Start on API 33+ (`AndroidVpnEngine`, answered in
+  `MainActivity`), because Android 13+ otherwise suppresses the ongoing notification and with it the
+  only Stop action outside the app window. A refusal must still start capture; it only leaves the
+  notification hidden.
 - The VPN must be a **foreground service** with `foregroundServiceType="specialUse"` on API 34+,
   otherwise `StartForeground` throws `MissingForegroundServiceTypeException`. The service attribute
   sets it; the merged manifest shows `foregroundServiceType=0x40000000`.
@@ -326,9 +330,11 @@ A change counts as done when the affected check was actually run and its output 
   fallback needs an app `<queries>` cannot see: build the probe a second time without a launcher
   filter (`MainLauncher = false`, `Exported = true`, its own `ApplicationId`), start it with
   `am start -n <pkg>/<activity>`, and assert the row falls back to `uid <n>` / `uid:<n>` while its
-  requests still succeed. `adb shell` is not a fallback case — it resolves to `Shell` /
-  `com.android.shell`. A physical phone or TV still cannot be attached here, so hardware runtime
-  stays unverified: say exactly that.
+  requests still succeed. `adb shell` is not a fallback case — it resolves to `Shell` / `com.android.shell`. Also assert that
+  `timestamp_utc` ends in `Z` and matches UTC, that refusing the notification permission still starts
+  capture, and that with it granted the notification's **STOP** action stops the service; pick a
+  folder through SAF and assert the CSV lands there. A physical phone or TV still cannot be attached
+  here, so hardware runtime stays unverified: say exactly that.
 - Never report "works" for something only compiled.
 
 Shell mechanics on this machine: Git Bash; Android SDK at `%LOCALAPPDATA%\Android\Sdk`; prefix paths

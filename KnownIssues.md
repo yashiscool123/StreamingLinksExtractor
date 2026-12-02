@@ -167,20 +167,34 @@ again means moving the target to `net10.0-android` with Mono; the APK is not "ev
 These are not defects, but they are the parts of the product nobody has proven here. Do not read a
 green build as proof of behaviour (`AGENTS.md` §7).
 
-- **Android runtime is unverified in this workspace.** No device or emulator is attached: the VPN
-  relay, uid attribution and CSV write path have been compiled and reviewed, never exercised here.
+- **Android runtime is verified on an emulator, not on hardware.** An API 34 x86_64 AVD ran the
+  v1.0.7 build end to end: Start and VPN consent, HTTP and HTTPS rows, keep-alive reuse, POST
+  framing, cross-origin redirect and `create_link` hand-overs, label attribution plus the uid
+  fallback, the diagnostic log, credential opt-in, both Stop paths, the notification prompt, a SAF
+  folder choice, and capture with the screen off. A physical phone or TV has still not run it.
 - **Windows capture is verified by harness, not by a real player.** The engine is driven over a raw
   loopback socket against local origins; no third-party streaming app has been captured on this
   machine through the proxy.
 - **Windows ARM64:** see KI-11.
-- **The Android tunnel is verified off-device.** `VpnTunnel` is driven through a `%TEMP%` harness
-  against local UDP and TCP origins (relayed datagrams and their replies, resolver forwarding, a
-  recorded cleartext request, the origin's close arriving as a FIN). The `VpnService` wrapper, uid
-  attribution and the on-device CSV write path are still unexercised.
+- **The Android tunnel is verified off-device and on the emulator.** `VpnTunnel` is driven through a
+  `%TEMP%` harness against local UDP and TCP origins (relayed datagrams and their replies, resolver
+  forwarding, a recorded cleartext request, the origin's close arriving as a FIN), and the emulator
+  pass above exercised the `VpnService` wrapper, uid attribution and the on-device CSV write path.
 
 ---
 
 ## Resolved
+
+- **KI-17 — Android 13+ hid the capture notification and its Stop action** — fixed for v1.0.7
+  (unreleased): `POST_NOTIFICATIONS` was declared but never requested, so a fresh install left the
+  channel at `importance=NONE` and the only Stop outside the app window was unreachable.
+  `AndroidVpnEngine.StartAsync` now asks for the permission on API 33+ and `MainActivity` resolves the
+  answer; a refusal still starts capture, it only leaves the notification hidden. Proven on the
+  API 34 x86_64 emulator with a clean install: before the fix `dumpsys notification` listed no record
+  for the package while its service was foreground; after it the prompt appears on Start, an allowed
+  result records `importance=2`, and tapping **STOP** in the shade ended the service (`SleVpnService`
+  gone, `tun0` gone). Declining the prompt left capture running with no notification, and the app's
+  Stop button still closed it.
 
 - **Android rows named a uid instead of the application** (former KI-16, `ToDos.md` item 19) — fixed
   for v1.0.6 (unreleased): `AndroidManifest.xml` now declares `<queries>` intents for

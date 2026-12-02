@@ -71,7 +71,9 @@ timestamp_utc,application,package_or_process,url,host,scheme,method,hits,engine,
 - **Start** begins capture and keeps running in the background until **Stop** is pressed.
   - **Android**: a foreground `VpnService` with a notification whose Stop action works from
     anywhere. Capture survives the app being swiped away and restarts itself if the process is
-    killed; the VPN permission prompt appears the first time.
+    killed; the VPN permission prompt appears the first time, and Start also asks for notification
+    permission on Android 13+ so that notification and its Stop action are visible. Declining it
+    still captures, it just hides the notification.
   - **Windows**: a loopback proxy registered as your per-user WinINET proxy. Closing the window
     while capturing is refused until you press Stop. If a run is killed from outside instead, the
     next launch puts the proxy back the way you had it and says so in the status line. HTTPS is

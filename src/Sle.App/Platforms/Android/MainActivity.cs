@@ -20,9 +20,11 @@ public class MainActivity : MauiAppCompatActivity
 {
     public const int RequestVpnConsent = 1001;
     public const int RequestFolder = 1002;
+    public const int RequestNotifications = 1003;
 
     internal static TaskCompletionSource<bool>? VpnConsent;
     internal static TaskCompletionSource<string?>? FolderSelection;
+    internal static TaskCompletionSource<bool>? NotificationPermission;
 
     public static Activity? Current { get; private set; }
 
@@ -36,6 +38,18 @@ public class MainActivity : MauiAppCompatActivity
     {
         base.OnResume();
         Current = this;
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions,
+        [global::Android.Runtime.GeneratedEnum] global::Android.Content.PM.Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode != RequestNotifications) return;
+
+        NotificationPermission?.TrySetResult(
+            grantResults.Length > 0 && grantResults[0] == global::Android.Content.PM.Permission.Granted);
+        NotificationPermission = null;
     }
 
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
