@@ -334,8 +334,22 @@ A change counts as done when the affected check was actually run and its output 
   requests still succeed. `adb shell` is not a fallback case — it resolves to `Shell` / `com.android.shell`. Also assert that
   `timestamp_utc` ends in `Z` and matches UTC, that refusing the notification permission still starts
   capture, and that with it granted the notification's **STOP** action stops the service; pick a
-  folder through SAF and assert the CSV lands there. A physical phone or TV still cannot be attached
-  here, so hardware runtime stays unverified: say exactly that.
+  folder through SAF and assert the CSV lands there.
+- Android hardware check: run the capture pass over `adb` on a real phone — wireless debugging
+  (`adb pair`, then `adb connect`), install the signed APK, and drive Start/Stop from a tap harness
+  (`adb shell input tap`). HyperOS needs *USB debugging (Security settings)* enabled first, otherwise
+  input injection fails with `SecurityException: INJECT_EVENTS`, and new packages need *Install via
+  USB* or `adb install` returns `INSTALL_FAILED_USER_RESTRICTED`. A Xiaomi 2412DPC0AI (Android 16,
+  SDK 36, arm64-v8a) has been that pass: the exact query including `%2B`, three keep-alive requests
+  plus POST framing, the cross-origin redirect target and the `create_link` channel URL as
+  header-less rows, the host-only HTTPS row, package+label attribution for real apps, `uid <n>` /
+  `uid:<n>` for an app `<queries>` cannot see, `Z` timestamps, capture across a 30 s screen timeout
+  with the keyguard up, `<redacted>` credentials with the option off, no `SLE_*.requests.log` while
+  the log option is off, and a refused `POST_NOTIFICATIONS` still capturing with the notification
+  suppressed. Two things that pass cannot settle: tapping the notification's **STOP** (the action is
+  in `dumpsys notification`, but HyperOS exposes no tappable action node in its shade, so only a
+  human tap reaches it) and TLS decryption for a selected app, which needs the PEM installed by hand.
+  Android TV hardware and the VPN-revoke path also stay unverified. Say exactly that.
 - Never report "works" for something only compiled.
 
 Shell mechanics on this machine: Git Bash; Android SDK at `%LOCALAPPDATA%\Android\Sdk`; prefix paths

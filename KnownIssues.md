@@ -167,11 +167,19 @@ again means moving the target to `net10.0-android` with Mono; the APK is not "ev
 These are not defects, but they are the parts of the product nobody has proven here. Do not read a
 green build as proof of behaviour (`AGENTS.md` §7).
 
-- **Android runtime is verified on an emulator, not on hardware.** An API 34 x86_64 AVD ran the
-  v1.0.7 build end to end: Start and VPN consent, HTTP and HTTPS rows, keep-alive reuse, POST
-  framing, cross-origin redirect and `create_link` hand-overs, label attribution plus the uid
-  fallback, the diagnostic log, credential opt-in, both Stop paths, the notification prompt, a SAF
-  folder choice, and capture with the screen off. A physical phone or TV has still not run it.
+- **Android runtime is verified on an emulator and on one phone, not on TV hardware.** An API 34
+  x86_64 AVD ran the v1.0.7 build end to end: Start and VPN consent, HTTP and HTTPS rows, keep-alive
+  reuse, POST framing, cross-origin redirect and `create_link` hand-overs, label attribution plus the
+  uid fallback, the diagnostic log, credential opt-in, both Stop paths, the notification prompt, a SAF
+  folder choice, and capture with the screen off. The capture side was then repeated on hardware — a
+  Xiaomi 2412DPC0AI (Android 16, SDK 36, arm64-v8a, HyperOS) reached over wireless debugging: the
+  exact query including `%2B`, keep-alive and POST framing, both hand-over rows, the host-only HTTPS
+  row, real-app label attribution and the uid fallback, `Z` timestamps matching UTC, `<redacted>`
+  credentials with the option off, no `.requests.log` with the log off, capture surviving a 30 s
+  screen timeout with the keyguard up, and a refused `POST_NOTIFICATIONS` still capturing with the
+  notification suppressed. Still unverified there: tapping the notification's **STOP** (the action is
+  registered, but HyperOS's shade exposes no tappable action node to adb), TLS decryption on hardware
+  (needs the PEM installed by hand), the VPN-revoke path, and every Android TV device.
 - **Windows capture is verified by harness, not by a real player.** The engine is driven over a raw
   loopback socket against local origins; no third-party streaming app has been captured on this
   machine through the proxy.
