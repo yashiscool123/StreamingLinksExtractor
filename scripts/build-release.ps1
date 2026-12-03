@@ -133,6 +133,15 @@ if (-not $SkipWindows) {
         if (-not (Test-Path (Join-Path $target "Sle.App.exe"))) {
             throw "publish for $rid produced no Sle.App.exe. Release aborted."
         }
+
+        # WinUI ships localized resources for ~80 cultures (about 3.8 MB per architecture).
+        # SLE's UI and every string it shows are English, so the neutral/en resources are the
+        # ones WinUI falls back to anyway; the other culture folders are dead weight in the zip.
+        $pruned = 0
+        Get-ChildItem -Path $target -Directory |
+            Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z]{2,4})*$' -and $_.Name -notmatch '^en(-|$)' } |
+            ForEach-Object { Remove-Item -Recurse -Force $_.FullName; $pruned++ }
+        Write-Host "   pruned $pruned non-English resource folders"
     }
 
     # One launcher for both architectures; Windows 11 ARM64 prefers the native build and falls

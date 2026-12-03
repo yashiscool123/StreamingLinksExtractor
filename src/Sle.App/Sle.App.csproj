@@ -35,6 +35,12 @@
 		<RuntimeIdentifiers Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">android-arm;android-arm64;android-x64</RuntimeIdentifiers>
 		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
 
+		<!--
+		  The UI and every framework string SLE shows are English. Without this the publish carries
+		  localized resource assemblies for ~80 cultures (about 7 MB of the Windows package).
+		-->
+		<SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
 		<TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
@@ -48,6 +54,39 @@
 		<MauiFont Include="Resources\Fonts\*" />
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
 	</ItemGroup>
+
+	<!--
+	  Windows App SDK 1.8 is referenced through MAUI's aggregate package, which pulls in Windows ML
+	  and Windows AI. Self-contained deployment then copies that payload next to Sle.App.exe:
+	  onnxruntime.dll (~22 MB) and DirectML.dll (~19 MB) per architecture, plus a dozen
+	  Microsoft.Windows.AI.* assemblies and the AI Fabric compatibility shim. SLE captures URLs and
+	  never calls a Windows ML or Windows AI API, and these binaries are loaded only when one of
+	  those APIs is used, so removing them shrinks the release without touching a code path.
+	  Microsoft documents the same removal for DirectML.dll in the Windows ML deployment guide
+	  (unsupported but relied upon there), so the file list is explicit and deleted loudly.
+	-->
+	<Target Name="RemoveUnusedWindowsAiPayload"
+		Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'"
+		AfterTargets="Build;Publish">
+		<ItemGroup>
+			<_UnusedWindowsAiPayload Include="$(OutDir)onnxruntime.dll" />
+			<_UnusedWindowsAiPayload Include="$(OutDir)DirectML.dll" />
+			<_UnusedWindowsAiPayload Include="$(OutDir)Microsoft.Windows.AI.*.dll" />
+			<_UnusedWindowsAiPayload Include="$(OutDir)Microsoft.Asg.SemanticIndex*.dll" />
+			<_UnusedWindowsAiPayload Include="$(OutDir)Microsoft.ML.OnnxRuntime.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)onnxruntime.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)DirectML.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)Microsoft.Windows.AI.*.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)Microsoft.Asg.SemanticIndex*.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)Microsoft.ML.OnnxRuntime.dll" />
+			<_UnusedWindowsAiPayload Include="$(OutDir)runtimes\win-*\native\DirectML.dll" />
+			<_UnusedWindowsAiPayload Include="$(OutDir)runtimes\win-*\native\onnxruntime.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)runtimes\win-*\native\DirectML.dll" />
+			<_UnusedWindowsAiPayload Include="$(PublishDir)runtimes\win-*\native\onnxruntime.dll" />
+		</ItemGroup>
+		<Delete Files="@(_UnusedWindowsAiPayload)" />
+		<Message Importance="high" Text="SLE: removed @(_UnusedWindowsAiPayload->Count()) unused Windows ML/AI files from $(OutDir)" />
+	</Target>
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
