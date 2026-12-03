@@ -155,7 +155,10 @@ jobs:
           Get-ChildItem dist -File | Select-Object Name, Length
 
       - name: Keep the artifacts on the run
-        uses: actions/upload-artifact@v5
+        # v5 of this action still declares node20 (the v5.0.0 notes mention
+        # node24, but action.yml says node20); v6 is the first major that runs on
+        # node24, which is why it is one major ahead of the two above.
+        uses: actions/upload-artifact@v6
         with:
           name: sle-${{ steps.ver.outputs.version }}-universal
           if-no-files-found: error
